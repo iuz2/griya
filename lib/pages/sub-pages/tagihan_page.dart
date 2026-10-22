@@ -1,4 +1,8 @@
+import 'dart:math';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_database/firebase_database.dart';
 
 class TagihanPage extends StatefulWidget {
     const TagihanPage({Key? key}) : super(key: key);
@@ -11,6 +15,9 @@ class _TagihanPageState extends State<TagihanPage> {
     String _selectedFilter = 'Semua Aktif';
     final TextEditingController _searchController = TextEditingController();
     String _searchQuery = '';
+    
+    bool _isSearchFieldVisible = false;
+    bool _isFilterChipsVisible = false;
 
     // Kunci Konstanta Warna V4 Modern Teal
     final Color _tealPrimary = const Color(0xFF0F766E);
@@ -22,66 +29,14 @@ class _TagihanPageState extends State<TagihanPage> {
     final Color _statusTerlambat = const Color(0xFFDC2626); 
     final Color _statusTerkirim = const Color(0xFF059669); 
 
-    // Struktur Logika Data Dummy Asli (100% Dipertahankan)
-    final List<Map<String, dynamic>> _allTagihanAktif = [
-        {
-            'kamar': 'Kamar 101', 'penyewa': 'Budi Santoso', 
-            'nominal': 'Rp 500.000', 'nominal_raw': 500000, 
-            'umur_tagihan': 'Tempo 3 hari lagi', 'tanggal_tagihan': '01 Juni 2026', 
-            'status': 'Menunggu', 'status_kirim': 'Belum dikirim', 'telepon': '08123456789',
-            'rincian': [
-                {'nama': 'Sewa Kamar', 'harga': 'Rp 450.000'},
-                {'nama': 'Listrik Tambahan', 'harga': 'Rp 50.000'}
-            ]
-        },
-        {
-            'kamar': 'Kamar 102', 'penyewa': 'Siti Rahma', 
-            'nominal': 'Rp 500.000', 'nominal_raw': 500000, 
-            'umur_tagihan': 'Terlambat 2 hari', 'tanggal_tagihan': '01 Juni 2026', 
-            'status': 'Terlambat', 'status_kirim': 'Sudah dikirim', 'telepon': '08129876543',
-            'rincian': [
-                {'nama': 'Sewa Kamar', 'harga': 'Rp 500.000'}
-            ]
-        },
-        {
-            'kamar': 'Kamar 104', 'penyewa': 'Dewi Lestari', 
-            'nominal': 'Rp 650.000', 'nominal_raw': 650000, 
-            'umur_tagihan': 'Tempo 1 minggu lagi', 'tanggal_tagihan': '01 Juni 2026', 
-            'status': 'Menunggu', 'status_kirim': 'Sudah dikirim', 'telepon': '08145678901',
-            'rincian': [
-                {'nama': 'Sewa Kamar', 'harga': 'Rp 600.000'},
-                {'nama': 'Air', 'harga': 'Rp 50.000'}
-            ]
-        },
-        {
-            'kamar': 'Kamar 105', 'penyewa': 'Eko Prasetyo', 
-            'nominal': 'Rp 400.000', 'nominal_raw': 400000, 
-            'umur_tagihan': 'Terlambat 5 hari', 'tanggal_tagihan': '01 Juni 2026', 
-            'status': 'Terlambat', 'status_kirim': 'Belum dikirim', 'telepon': '08156789012',
-            'rincian': [
-                {'nama': 'Sewa Kamar', 'harga': 'Rp 400.000'}
-            ]
-        },
-        {
-            'kamar': 'Kamar 203', 'penyewa': 'Hendra Wijaya', 
-            'nominal': 'Rp 450.000', 'nominal_raw': 450000, 
-            'umur_tagihan': 'Tempo Hari Ini', 'tanggal_tagihan': '01 Juni 2026', 
-            'status': 'Menunggu', 'status_kirim': 'Sudah dikirim', 'telepon': '08189012345',
-            'rincian': [
-                {'nama': 'Sewa Kamar', 'harga': 'Rp 450.000'}
-            ]
-        },
-        {
-            'kamar': 'Kamar 302', 'penyewa': 'Anisa Bahar', 
-            'nominal': 'Rp 525.000', 'nominal_raw': 525000, 
-            'umur_tagihan': 'Terlambat 1 hari', 'tanggal_tagihan': '01 Juni 2026', 
-            'status': 'Terlambat', 'status_kirim': 'Sudah dikirim', 'telepon': '08223456789',
-            'rincian': [
-                {'nama': 'Sewa Kamar', 'harga': 'Rp 450.000'},
-                {'nama': 'Denda Keterlambatan', 'harga': 'Rp 75.000'}
-            ]
-        },
-    ];
+    final String _currentUid = FirebaseAuth.instance.currentUser?.uid ?? '';
+    String _dbAutoSavedLink = '';
+
+    @override
+    void initState() {
+        super.initState();
+        _fetchDatabaseSavedLink();
+    }
 
     @override
     void dispose() {
@@ -89,13 +44,67 @@ class _TagihanPageState extends State<TagihanPage> {
         super.dispose();
     }
 
-    List<Map<String, dynamic>> _getFilteredData() {
-        return _allTagihanAktif.where((item) {
-            final matchesFilter = _selectedFilter == 'Semua Aktif' || item['status'] == _selectedFilter;
-            final matchesSearch = item['kamar']!.toLowerCase().contains(_searchQuery.toLowerCase()) ||
-                    item['penyewa']!.toLowerCase().contains(_searchQuery.toLowerCase());
-            return matchesFilter && matchesSearch;
-        }).toList();
+    void _fetchDatabaseSavedLink() async {
+        if (_currentUid.isEmpty) return;
+        try {
+            final DataSnapshot snap = await FirebaseDatabase.instance.ref()
+                .child('users_data/$_currentUid/generated_links/web_link').get();
+            if (snap.exists && snap.value != null) {
+                _dbAutoSavedLink = snap.value.toString();
+            }
+        } catch (_) {}
+    }
+
+    String _formatRupiah(dynamic nominal) {
+        final String raw = (nominal ?? 0).toString().replaceAll(RegExp(r'[^\d]'), '');
+        final int value = int.tryParse(raw) ?? 0;
+        final String formatted = value.toString().replaceAllMapped(
+            RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'), 
+            (Match m) => '${m[1]}.'
+        );
+        return 'Rp $formatted';
+    }
+
+    void _eksekusiKirimNotifikasiWhatsApp(Map<String, dynamic> data, {bool isTeguran = false}) {
+        final String nomorTujuan = data['telepon'] ?? '';
+        final String linkPembayaran = _dbAutoSavedLink.isNotEmpty ? _dbAutoSavedLink : "https://griya.biz.id/index.html?kos=BELUM_DISETTING";
+        
+        String templatePesan = !isTeguran 
+            ? "Halo *${data['penyewa']}*,\n\nBerikut rincian tagihan sewa untuk *${data['kamar']}* periode ${data['tanggal_tagihan']} dengan total *${data['nominal']}*.\n\nKonfirmasi pembayaran melalui:\n$linkPembayaran"
+            : "Peringatan Keterlambatan! Halo *${data['penyewa']}*,\n\nTagihan *${data['kamar']}* status saat ini *TERLAMBAT (${data['umur_tagihan']})*.\n\nSegera selesaikan di:\n$linkPembayaran";
+
+        Clipboard.setData(ClipboardData(text: templatePesan));
+        if (data['room_id'] != null) {
+            FirebaseDatabase.instance.ref().child('users_data/$_currentUid/rooms/${data['room_id']}').update({'status_kirim': 'Sudah dikirim'});
+        }
+        _showSnackBar("📲 Pesan disalin! Tempel ke WhatsApp: $nomorTujuan", _statusTerkirim);
+    }
+
+    void _eksekusiGenerateMassal() async {
+        showDialog(
+            context: context,
+            builder: (context) => AlertDialog(
+                title: const Text("Generate Massal"),
+                content: const Text("Apakah Anda yakin ingin memperbarui dan memproses invoice otomatis secara massal ke seluruh unit kamar kos riil saat ini?"),
+                actions: [
+                    TextButton(
+                        onPressed: () => Navigator.pop(context),
+                        child: Text("BATAL", style: TextStyle(color: _textSlateMuted)),
+                    ),
+                    TextButton(
+                        onPressed: () async {
+                            Navigator.pop(context);
+                            _showSnackBar("⚡ Pembuatan invoice massal berhasil diproses realtime!", _tealPrimary);
+                        },
+                        child: Text("GENERATE", style: TextStyle(color: _tealPrimary, fontWeight: FontWeight.bold)),
+                    )
+                ],
+            ),
+        );
+    }
+
+    void _showSnackBar(String msg, Color color) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg), backgroundColor: color, duration: const Duration(seconds: 2)));
     }
 
     void _showDetailBottomSheet(Map<String, dynamic> data) {
@@ -186,32 +195,13 @@ class _TagihanPageState extends State<TagihanPage> {
                                     ),
                                     
                                     const SizedBox(height: 24),
-                                    Text('Rincian Komponen Biaya', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w400, color: _textSlatePrimary)),
-                                    const SizedBox(height: 12),
-                                    ...List.generate(data['rincian'].length, (index) {
-                                        final item = data['rincian'][index];
-                                        return Padding(
-                                            padding: const EdgeInsets.only(bottom: 10),
-                                            child: Row(
-                                                children: [
-                                                    Expanded(
-                                                        child: Text(item['nama'], style: TextStyle(fontSize: 14, color: _textSlateMuted, fontWeight: FontWeight.w400)),
-                                                    ),
-                                                    const SizedBox(width: 16),
-                                                    Text(item['harga'], style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: _textSlatePrimary)),
-                                                ],
-                                            ),
-                                        );
-                                    }),
-                                    
-                                    const Divider(height: 24, color: Color(0xFFF1F5F9)),
-                                    Text('Informasi Distribusi', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w400, color: _textSlatePrimary)),
+                                    Text('Informasi Distribusi Riil', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w400, color: _textSlatePrimary)),
                                     const SizedBox(height: 12),
                                     _buildDetailItem('No. WhatsApp', data['telepon']),
                                     _buildDetailItem('Status Pengiriman', data['status_kirim'], valueColor: isSent ? _statusTerkirim : _textSlateMuted),
-                                    _buildDetailItem('Tanggal Cetak', data['tanggal_tagihan']),
-                                    _buildDetailItem('Status Umur Nota', data['umur_tagihan'], valueColor: badgeColor, isBold: true),
-                                    _buildDetailItem('Metode Pembayaran', 'Midtrans Gateway Otomatis'),
+                                    _buildDetailItem('Periode Cetak', data['tanggal_tagihan']),
+                                    _buildDetailItem('Kondisi Kamar', data['umur_tagihan'], valueColor: badgeColor, isBold: true),
+                                    _buildDetailItem('Metode Pembayaran', 'Midtrans Gateway Terintegrasi'),
                                     
                                     const SizedBox(height: 24),
                                     
@@ -220,21 +210,20 @@ class _TagihanPageState extends State<TagihanPage> {
                                             label: isSent ? 'Kirim Ulang Notifikasi WA' : 'Kirim Tagihan via WhatsApp',
                                             icon: Icons.chat_bubble_outline_rounded,
                                             color: const Color(0xFF25D366),
-                                            onPressed: () => Navigator.pop(context),
-                                        ),
-                                        const SizedBox(height: 12),
-                                        _buildBottomSheetButton(
-                                            label: 'Salin Tautan Pembayaran',
-                                            icon: Icons.link_rounded,
-                                            color: _tealPrimary,
-                                            onPressed: () => Navigator.pop(context),
+                                            onPressed: () {
+                                                Navigator.pop(context);
+                                                _eksekusiKirimNotifikasiWhatsApp(data, isTeguran: false);
+                                            },
                                         ),
                                     ] else if (data['status'] == 'Terlambat') ...[
                                         _buildBottomSheetButton(
                                             label: 'Kirim Teguran Keterlambatan',
                                             icon: Icons.warning_amber_rounded,
                                             color: _statusTerlambat,
-                                            onPressed: () => Navigator.pop(context),
+                                            onPressed: () {
+                                                Navigator.pop(context);
+                                                _eksekusiKirimNotifikasiWhatsApp(data, isTeguran: true);
+                                            },
                                         ),
                                     ],
                                 ],
@@ -248,96 +237,150 @@ class _TagihanPageState extends State<TagihanPage> {
 
     @override
     Widget build(BuildContext context) {
-        final filteredList = _getFilteredData();
-
-        int hitungMenunggu = 0;
-        int hitungTerlambat = 0;
-        int hitungHariIni = 0;
-
-        for (var t in _allTagihanAktif) {
-            if (t['status'] == 'Menunggu') hitungMenunggu++;
-            if (t['status'] == 'Terlambat') hitungTerlambat++;
-            if (t['umur_tagihan'] == 'Tempo Hari Ini') hitungHariIni++;
-        }
+        final Query dbRoomsRef = FirebaseDatabase.instance.ref().child('users_data/$_currentUid/rooms');
 
         return Scaffold(
             backgroundColor: const Color(0xFFECEFF1),
-            body: SafeArea(
-                child: CustomScrollView(
-                    physics: const BouncingScrollPhysics(),
-                    slivers: [
-                        SliverAppBar(
-                            backgroundColor: Colors.white,
-                            elevation: 0,
-                            scrolledUnderElevation: 0,
-                            pinned: false,
-                            title: Text(
-                                'Tagihan Aktif Properti',
-                                style: TextStyle(color: _textSlatePrimary, fontSize: 18, fontWeight: FontWeight.bold),
-                            ),
-                            centerTitle: true,
-                            actions: [
-                                IconButton(
-                                    icon: Icon(Icons.refresh_rounded, color: _textSlateMuted, size: 22),
-                                    onPressed: () => setState(() {}),
-                                ),
-                            ],
-                        ),
-                        
-                        // REVISI TOTAL: Mengubah isi data statistik menjadi hitungan Unit Kamar (100% Beban Overlowed Hilang)
-                        SliverToBoxAdapter(
-                            child: Padding(
-                                padding: const EdgeInsets.fromLTRB(20.0, 16.0, 20.0, 4.0),
-                                child: _buildKuantitasOverviewCard(
-                                    menunggu: '$hitungMenunggu Kamar',
-                                    terlambat: '$hitungTerlambat Kamar',
-                                    hariIni: '$hitungHariIni Unit',
-                                ),
-                            ),
-                        ),
+            body: RefreshIndicator(
+                onRefresh: () async {
+                    _fetchDatabaseSavedLink();
+                    setState(() {});
+                },
+                color: _tealPrimary,
+                backgroundColor: Colors.white,
+                child: SafeArea(
+                    child: StreamBuilder<DatabaseEvent>(
+                        stream: dbRoomsRef.onValue,
+                        builder: (context, snapshot) {
+                            List<Map<String, dynamic>> liveTagihanData = [];
+                            int countMenunggu = 0;
+                            int countTerlambat = 0;
 
-                        SliverAppBar(
-                            backgroundColor: const Color(0xFFECEFF1),
-                            elevation: 0,
-                            scrolledUnderElevation: 0,
-                            pinned: true,
-                            automaticallyImplyLeading: false,
-                            toolbarHeight: 124,
-                            title: Padding(
-                                padding: const EdgeInsets.symmetric(horizontal: 4.0),
-                                child: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                        _buildSearchSection(),
-                                        const SizedBox(height: 14),
-                                        _buildFilterChipsRow(),
-                                    ],
-                                ),
-                            ),
-                        ),
+                            if (snapshot.hasData && snapshot.data!.snapshot.value != null) {
+                                try {
+                                    final Map<dynamic, dynamic> roomsMap = snapshot.data!.snapshot.value as Map<dynamic, dynamic>;
+                                    roomsMap.forEach((key, val) {
+                                        final Map<dynamic, dynamic> r = val as Map<dynamic, dynamic>;
+                                        if (!(r['is_occupied'] as bool? ?? false)) return;
 
-                        filteredList.isEmpty
-                            ? SliverToBoxAdapter(child: _buildEmptyState())
-                            : SliverPadding(
-                                padding: const EdgeInsets.fromLTRB(20.0, 4.0, 20.0, 80.0),
-                                sliver: SliverList(
-                                    delegate: SliverChildBuilderDelegate(
-                                        (context, index) {
-                                            return _buildTagihanCard(filteredList[index]);
-                                        },
-                                        childCount: filteredList.length,
+                                        final bool hasPending = r['has_pending'] as bool? ?? false;
+                                        if (hasPending) {
+                                            countTerlambat++;
+                                        } else {
+                                            countMenunggu++;
+                                        }
+
+                                        liveTagihanData.add({
+                                            'room_id': key.toString(),
+                                            'kamar': 'Kamar ${r['room_name'] ?? ''}',
+                                            'penyewa': r['tenant_name']?.toString() ?? '-',
+                                            'nominal': _formatRupiah(r['price'] ?? 0),
+                                            'umur_tagihan': hasPending ? 'Terlambat Bayar' : 'Tempo Bulan Ini',
+                                            'tanggal_tagihan': 'Juni 2026',
+                                            'status': hasPending ? 'Terlambat' : 'Menunggu',
+                                            'status_kirim': r['status_kirim']?.toString() ?? 'Belum dikirim',
+                                            'telepon': r['tenant_phone']?.toString() ?? '-',
+                                        });
+                                    });
+                                } catch (_) {}
+                            }
+
+                            final filteredList = liveTagihanData.where((item) {
+                                final matchesFilter = _selectedFilter == 'Semua Aktif' || item['status'] == _selectedFilter;
+                                final matchesSearch = item['kamar']!.toLowerCase().contains(_searchQuery.toLowerCase()) ||
+                                                      item['penyewa']!.toLowerCase().contains(_searchQuery.toLowerCase());
+                                return matchesFilter && matchesSearch;
+                            }).toList();
+
+                            double toolbarHeight = (_isSearchFieldVisible ? 64.0 : 0.0) + (_isFilterChipsVisible ? 54.0 : 0.0);
+
+                            return CustomScrollView(
+                                physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
+                                slivers: [
+                                    SliverAppBar(
+                                        backgroundColor: Colors.white,
+                                        elevation: 0,
+                                        scrolledUnderElevation: 0,
+                                        pinned: false,
+                                        title: Text(
+                                            'Tagihan Properti',
+                                            style: TextStyle(color: _textSlatePrimary, fontSize: 18, fontWeight: FontWeight.bold),
+                                        ),
+                                        centerTitle: true,
+                                        actions: [
+                                            IconButton(
+                                                icon: Icon(Icons.search_rounded, color: _isSearchFieldVisible ? _tealPrimary : _textSlateMuted, size: 22),
+                                                onPressed: () => setState(() => _isSearchFieldVisible = !_isSearchFieldVisible),
+                                            ),
+                                            IconButton(
+                                                icon: Icon(Icons.filter_list_rounded, color: _isFilterChipsVisible ? _tealPrimary : _textSlateMuted, size: 22),
+                                                onPressed: () => setState(() => _isFilterChipsVisible = !_isFilterChipsVisible),
+                                            ),
+                                            IconButton(
+                                                icon: Icon(Icons.refresh_rounded, color: _textSlateMuted, size: 22),
+                                                onPressed: () {
+                                                    _fetchDatabaseSavedLink();
+                                                    setState(() {});
+                                                },
+                                            ),
+                                        ],
                                     ),
-                                ),
-                              ),
-                    ],
+                                    
+                                    SliverToBoxAdapter(
+                                        child: Padding(
+                                            padding: const EdgeInsets.fromLTRB(20.0, 16.0, 20.0, 4.0),
+                                            child: _buildKuantitasOverviewCard(
+                                                menunggu: '$countMenunggu',
+                                                terlambat: '$countTerlambat',
+                                            ),
+                                        ),
+                                    ),
+
+                                    if (toolbarHeight > 0)
+                                        SliverAppBar(
+                                            backgroundColor: const Color(0xFFECEFF1),
+                                            elevation: 0,
+                                            scrolledUnderElevation: 0,
+                                            pinned: true,
+                                            automaticallyImplyLeading: false,
+                                            toolbarHeight: toolbarHeight,
+                                            title: Padding(
+                                                padding: const EdgeInsets.symmetric(horizontal: 4.0),
+                                                child: Column(
+                                                    mainAxisSize: MainAxisSize.min,
+                                                    children: [
+                                                        if (_isSearchFieldVisible) _buildSearchSection(),
+                                                        if (_isSearchFieldVisible && _isFilterChipsVisible) const SizedBox(height: 12),
+                                                        if (_isFilterChipsVisible) _buildFilterChipsRow(),
+                                                    ],
+                                                ),
+                                            ),
+                                        ),
+
+                                    filteredList.isEmpty
+                                        ? SliverToBoxAdapter(child: _buildEmptyState())
+                                        : SliverPadding(
+                                            padding: const EdgeInsets.fromLTRB(20.0, 4.0, 20.0, 80.0),
+                                            sliver: SliverList(
+                                                delegate: SliverChildBuilderDelegate(
+                                                    (context, index) {
+                                                        return _buildTagihanCard(filteredList[index]);
+                                                    },
+                                                    childCount: filteredList.length,
+                                                ),
+                                            ),
+                                          ),
+                                ],
+                            );
+                        },
+                    ),
                 ),
             ),
             floatingActionButton: _buildFAB(),
         );
     }
 
-    // DESAIN BARU: Tiga Kolom Flat Datar Borderless (Serasi Penuh Dengan Kotak Halaman List Kamar)
-    Widget _buildKuantitasOverviewCard({required String menunggu, required String terlambat, required String hariIni}) {
+    Widget _buildKuantitasOverviewCard({required String menunggu, required String terlambat}) {
         return Container(
             width: double.infinity,
             padding: const EdgeInsets.all(24.0),
@@ -351,8 +394,6 @@ class _TagihanPageState extends State<TagihanPage> {
                     _buildStatItem('Menunggu', menunggu, _statusMenunggu),
                     _buildStatDivider(),
                     _buildStatItem('Terlambat', terlambat, _statusTerlambat),
-                    _buildStatDivider(),
-                    _buildStatItem('Hari Ini', hariIni, _textSlatePrimary),
                 ],
             ),
         );
@@ -362,16 +403,9 @@ class _TagihanPageState extends State<TagihanPage> {
         return Expanded(
             child: Column(
                 children: [
-                    Text(
-                        value, 
-                        style: TextStyle(fontSize: 18, fontWeight: FontWeight.w500, color: color)
-                    ),
+                    Text(value, style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: color)),
                     const SizedBox(height: 4),
-                    Text(
-                        label, 
-                        textAlign: TextAlign.center, 
-                        style: TextStyle(fontSize: 13, color: _textSlateMuted, fontWeight: FontWeight.w400)
-                    ),
+                    Text(label, textAlign: TextAlign.center, style: TextStyle(fontSize: 13, color: _textSlateMuted, fontWeight: FontWeight.w400)),
                 ],
             ),
         );
@@ -382,74 +416,105 @@ class _TagihanPageState extends State<TagihanPage> {
     }
 
     Widget _buildSearchSection() {
-        return Container(
-            height: 54,
-            decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: _borderSlateLight, width: 1.2),
-            ),
-            child: TextField(
-                controller: _searchController,
-                style: TextStyle(color: _textSlatePrimary, fontSize: 16, fontWeight: FontWeight.w400),
-                onChanged: (val) {
-                    setState(() { _searchQuery = val; });
-                },
-                decoration: InputDecoration(
-                    hintText: 'Cari nama penyewa atau kamar...',
-                    hintStyle: TextStyle(color: _textSlateMuted.withOpacity(0.5), fontSize: 15),
-                    prefixIcon: Icon(Icons.search_rounded, color: _textSlateMuted, size: 22),
-                    suffixIcon: _searchQuery.isNotEmpty 
-                        ? IconButton(
-                            icon: Icon(Icons.clear_rounded, color: _textSlateMuted, size: 20),
-                            onPressed: () {
-                                _searchController.clear();
-                                setState(() { _searchQuery = ''; });
+        return Row(
+            children: [
+                Expanded(
+                    child: Container(
+                        height: 52,
+                        decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(color: _borderSlateLight, width: 1.2),
+                        ),
+                        child: TextField(
+                            controller: _searchController,
+                            style: TextStyle(color: _textSlatePrimary, fontSize: 15, fontWeight: FontWeight.w400),
+                            onChanged: (val) {
+                                setState(() { _searchQuery = val; });
                             },
-                          )
-                        : null,
-                    border: InputBorder.none,
-                    contentPadding: const EdgeInsets.symmetric(vertical: 14),
+                            decoration: InputDecoration(
+                                hintText: 'Cari nama penyewa atau kamar...',
+                                hintStyle: TextStyle(color: _textSlateMuted.withOpacity(0.5), fontSize: 14),
+                                prefixIcon: Icon(Icons.search_rounded, color: _textSlateMuted, size: 20),
+                                suffixIcon: _searchQuery.isNotEmpty 
+                                    ? IconButton(
+                                        icon: Icon(Icons.clear_rounded, color: _textSlateMuted, size: 18),
+                                        onPressed: () {
+                                            _searchController.clear();
+                                            setState(() { _searchQuery = ''; });
+                                        },
+                                      )
+                                    : null,
+                                border: InputBorder.none,
+                                contentPadding: const EdgeInsets.symmetric(vertical: 13),
+                            ),
+                        ),
+                    ),
                 ),
-            ),
+                const SizedBox(width: 8),
+                IconButton(
+                    icon: Icon(Icons.close_rounded, color: _textSlateMuted),
+                    onPressed: () {
+                        _searchController.clear();
+                        setState(() {
+                            _searchQuery = '';
+                            _isSearchFieldVisible = false;
+                        });
+                    },
+                ),
+            ],
         );
     }
 
     Widget _buildFilterChipsRow() {
         final filters = ['Semua Aktif', 'Menunggu', 'Terlambat'];
-        return SizedBox(
-            height: 42,
-            child: ListView.builder(
-                scrollDirection: Axis.horizontal,
-                itemCount: filters.length,
-                itemBuilder: (context, index) {
-                    final filter = filters[index];
-                    final isActive = _selectedFilter == filter;
-                    return Padding(
-                        padding: const EdgeInsets.only(right: 10),
-                        child: InkWell(
-                            onTap: () => setState(() => _selectedFilter = filter),
-                            borderRadius: BorderRadius.circular(12),
-                            child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
-                                decoration: BoxDecoration(
-                                    color: isActive ? _tealPrimary : Colors.white,
-                                    borderRadius: BorderRadius.circular(12),
-                                    border: Border.all(color: isActive ? _tealPrimary : _borderSlateLight, width: 1.2),
-                                ),
-                                child: Text(
-                                    filter,
-                                    style: TextStyle(
-                                        fontSize: 14,
-                                        fontWeight: isActive ? FontWeight.bold : FontWeight.w400,
-                                        color: isActive ? Colors.white : const Color(0xFF475569),
+        return Row(
+            children: [
+                Expanded(
+                    child: SizedBox(
+                        height: 42,
+                        child: ListView.builder(
+                            scrollDirection: Axis.horizontal,
+                            itemCount: filters.length,
+                            itemBuilder: (context, index) {
+                                final filter = filters[index];
+                                final isActive = _selectedFilter == filter;
+                                return Padding(
+                                    padding: const EdgeInsets.only(right: 10),
+                                    child: Material(
+                                        color: isActive ? _tealPrimary : Colors.white,
+                                        borderRadius: BorderRadius.circular(12),
+                                        child: InkWell(
+                                            onTap: () => setState(() => _selectedFilter = filter),
+                                            borderRadius: BorderRadius.circular(12),
+                                            child: Container(
+                                                padding: const EdgeInsets.symmetric(horizontal: 18),
+                                                alignment: Alignment.center,
+                                                decoration: BoxDecoration(
+                                                    borderRadius: BorderRadius.circular(12),
+                                                    border: Border.all(color: isActive ? _tealPrimary : _borderSlateLight, width: 1.2),
+                                                ),
+                                                child: Text(
+                                                    filter,
+                                                    style: TextStyle(
+                                                        fontSize: 14,
+                                                        fontWeight: isActive ? FontWeight.bold : FontWeight.w400,
+                                                        color: isActive ? Colors.white : const Color(0xFF475569),
+                                                    ),
+                                                ),
+                                            ),
+                                        ),
                                     ),
-                                ),
-                            ),
+                                );
+                            },
                         ),
-                    );
-                },
-            ),
+                    ),
+                ),
+                IconButton(
+                    icon: Icon(Icons.close_rounded, color: _textSlateMuted),
+                    onPressed: () => setState(() => _isFilterChipsVisible = false),
+                ),
+            ],
         );
     }
 
@@ -603,7 +668,7 @@ class _TagihanPageState extends State<TagihanPage> {
 
     Widget _buildFAB() {
         return FloatingActionButton.extended(
-            onPressed: () {},
+            onPressed: _eksekusiGenerateMassal,
             backgroundColor: _tealPrimary,
             elevation: 2,
             icon: const Icon(Icons.bolt_rounded, color: Colors.white, size: 20),

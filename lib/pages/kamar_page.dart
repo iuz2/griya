@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_database/firebase_database.dart';
 import 'sub-pages/detail_kamar_page.dart';
@@ -50,13 +51,20 @@ class _KamarPageState extends State<KamarPage> {
                                     statusMap = (roomData['has_pending'] == true) ? 'Bermasalah' : 'Terisi';
                                 }
 
+                                // REVISI POSITIF: Format Ribuan Rupiah dengan RegExp Tanpa Dependency Pihak Ketiga
+                                final String rawPrice = (roomData['price'] ?? 0).toString();
+                                final String formattedPrice = rawPrice.replaceAllMapped(
+                                    RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'), 
+                                    (Match m) => '${m[1]}.'
+                                );
+
                                 allKamarRaw.add({
                                     'id': roomData['room_id']?.toString() ?? key.toString(),
                                     'nomor': roomData['room_name']?.toString() ?? 'Tanpa Nama',
                                     'status': statusMap,
                                     'penghuni': roomData['availability_status'] == 'occupied' ? 'Aktif' : '-',
                                     'harga_raw': roomData['price'] ?? 0,
-                                    'harga': 'Rp ${roomData['price'] ?? 0} / bulan',
+                                    'harga': 'Rp $formattedPrice / bulan',
                                     'info': roomData['room_type']?.toString() ?? 'Standard',
                                 });
                             });
@@ -92,7 +100,12 @@ class _KamarPageState extends State<KamarPage> {
                                     backgroundColor: Colors.white,
                                     elevation: 0,
                                     scrolledUnderElevation: 0,
-                                    pinned: false, 
+                                    pinned: false,
+                                    // REVISI POSITIF: Selaraskan Warna Status Bar Atas Menjadi Putih Bersih
+                                    systemOverlayStyle: const SystemUiOverlayStyle(
+                                        statusBarColor: Colors.white,
+                                        statusBarIconBrightness: Brightness.dark,
+                                    ),
                                     title: const Text(
                                         'Manajemen Kamar',
                                         style: TextStyle(color: Color(0xFF0F172A), fontSize: 18, fontWeight: FontWeight.bold),
@@ -230,22 +243,26 @@ class _KamarPageState extends State<KamarPage> {
                     final isActive = _selectedFilter == filter;
                     return Padding(
                         padding: const EdgeInsets.only(right: 10),
-                        child: InkWell(
-                            onTap: () => setState(() => _selectedFilter = filter),
+                        child: Material(
+                            color: isActive ? const Color(0xFF0F766E) : Colors.white,
                             borderRadius: BorderRadius.circular(12),
-                            child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
-                                decoration: BoxDecoration(
-                                    color: isActive ? const Color(0xFF0F766E) : Colors.white,
-                                    borderRadius: BorderRadius.circular(12),
-                                    border: Border.all(color: isActive ? const Color(0xFF0F766E) : const Color(0xFFCFD8DC), width: 1.2),
-                                ),
-                                child: Text(
-                                    filter,
-                                    style: TextStyle(
-                                        fontSize: 14, 
-                                        fontWeight: isActive ? FontWeight.bold : FontWeight.w400, 
-                                        color: isActive ? Colors.white : const Color(0xFF475569),
+                            child: InkWell(
+                                onTap: () => setState(() => _selectedFilter = filter),
+                                borderRadius: BorderRadius.circular(12),
+                                child: Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 18),
+                                    alignment: Alignment.center, // REVISI POSITIF: Memaksa text filter presisi di tengah vertikal
+                                    decoration: BoxDecoration(
+                                        borderRadius: BorderRadius.circular(12),
+                                        border: Border.all(color: isActive ? const Color(0xFF0F766E) : const Color(0xFFCFD8DC), width: 1.2),
+                                    ),
+                                    child: Text(
+                                        filter,
+                                        style: TextStyle(
+                                            fontSize: 14, 
+                                            fontWeight: isActive ? FontWeight.bold : FontWeight.w400, 
+                                            color: isActive ? Colors.white : const Color(0xFF475569),
+                                        ),
                                     ),
                                 ),
                             ),
@@ -290,55 +307,62 @@ class _KamarPageState extends State<KamarPage> {
 
         return Container(
             margin: const EdgeInsets.only(bottom: 14),
-            padding: const EdgeInsets.all(24.0), 
-            decoration: BoxDecoration(
+            child: Material(
                 color: Colors.white,
-                borderRadius: BorderRadius.circular(24), 
-                border: Border.all(color: const Color(0xFFCFD8DC), width: 1.2),
-            ),
-            child: Row(
-                children: [
-                    Expanded(
-                        child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start, // KOREKSI SINTAKS MUTLAK: Bertumpuknya penunjuk parameter sudah dibersihkan total
+                borderRadius: BorderRadius.circular(24),
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                    onTap: () {
+                        // REVISI POSITIF: Aksi ketuk menyatu ke seluruh area kartu agar ramah lansia/berbagai kalangan usia
+                        Navigator.push(
+                            context,
+                            MaterialPageRoute(builder: (context) => DetailKamarPage(kamar: mappedKamarData)),
+                        );
+                    },
+                    child: Container(
+                        padding: const EdgeInsets.all(24.0),
+                        decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(24),
+                            border: Border.all(color: const Color(0xFFCFD8DC), width: 1.2),
+                        ),
+                        child: Row(
                             children: [
-                                Row(
-                                    children: [
-                                        Text(
-                                            'Kamar ${kamar['nomor']}',
-                                            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w400, color: Color(0xFF0F172A)),
-                                        ),
-                                        const SizedBox(width: 10),
-                                        Container(
-                                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                                            decoration: BoxDecoration(color: badgeBgColor, borderRadius: BorderRadius.circular(8)),
-                                            child: Text(
-                                                statusText,
-                                                style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: badgeTextColor),
+                                Expanded(
+                                    child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                            Row(
+                                                children: [
+                                                    Text(
+                                                        'Kamar ${kamar['nomor']}',
+                                                        style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w400, color: Color(0xFF0F172A)),
+                                                    ),
+                                                    const SizedBox(width: 10),
+                                                    Container(
+                                                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                                        decoration: BoxDecoration(color: badgeBgColor, borderRadius: BorderRadius.circular(8)),
+                                                        child: Text(
+                                                            statusText,
+                                                            style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: badgeTextColor),
+                                                        ),
+                                                    ),
+                                                ],
                                             ),
-                                        ),
-                                    ],
+                                            const SizedBox(height: 10),
+                                            Text(
+                                                'Tipe: ${kamar['info']}',
+                                                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w400, color: Color(0xFF1E293B)),
+                                            ),
+                                            const SizedBox(height: 6),
+                                            Text(kamar['harga'], style: const TextStyle(fontSize: 14, color: Color(0xFF64748B), fontWeight: FontWeight.w400)),
+                                        ],
+                                    ),
                                 ),
-                                const SizedBox(height: 10),
-                                Text(
-                                    'Tipe: ${kamar['info']}',
-                                    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w400, color: Color(0xFF1E293B)),
-                                ),
-                                const SizedBox(height: 6),
-                                Text(kamar['harga'], style: const TextStyle(fontSize: 14, color: Color(0xFF64748B), fontWeight: FontWeight.w400)),
+                                const Icon(Icons.arrow_forward_ios_rounded, size: 14, color: Color(0xFF94A3B8)),
                             ],
                         ),
                     ),
-                    IconButton(
-                        icon: const Icon(Icons.arrow_forward_ios_rounded, size: 14, color: Color(0xFF94A3B8)),
-                        onPressed: () {
-                            Navigator.push(
-                                context,
-                                MaterialPageRoute(builder: (context) => DetailKamarPage(kamar: mappedKamarData)),
-                            );
-                        },
-                    ),
-                ],
+                ),
             ),
         );
     }
@@ -373,6 +397,7 @@ class _KamarPageState extends State<KamarPage> {
 
     Widget _buildFAB() {
         return FloatingActionButton.extended(
+            heroTag: null, 
             onPressed: () {
                 Navigator.push(
                     context,

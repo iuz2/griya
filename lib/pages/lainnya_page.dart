@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_database/firebase_database.dart';
 
 class LainnyaPage extends StatefulWidget {
     const LainnyaPage({Key? key}) : super(key: key);
@@ -10,6 +11,7 @@ class LainnyaPage extends StatefulWidget {
 
 class _LainnyaPageState extends State<LainnyaPage> {
     bool _isSyncing = false;
+    DateTime? _lastSyncAt;
     String _selectedTheme = 'Ikuti Sistem';
     bool _notiTagihan = true;
     bool _notiPembayaran = true;
@@ -20,22 +22,23 @@ class _LainnyaPageState extends State<LainnyaPage> {
     final Color _textSlatePrimary = const Color(0xFF0F172A);
     final Color _textSlateMuted = const Color(0xFF64748B);
     final Color _borderSlateLight = const Color(0xFFCFD8DC);
-
-    Future<void> _handleSync() async {
-        setState(() => _isSyncing = true);
-        await Future.delayed(const Duration(seconds: 2));
-        setState(() => _isSyncing = false);
-
-        if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                    content: Text('✅ Sinkronisasi pembukuan kos berhasil!'),
-                    backgroundColor: Color(0xFF0F766E),
-                    duration: Duration(seconds: 2),
-                ),
-            );
-        }
-    }
+Future<void> _handleSync() async {
+    setState(() => _isSyncing = true);
+    await Future.delayed(const Duration(seconds: 2));
+    if (!mounted) return;
+    setState(() {
+        _isSyncing = false;
+        _lastSyncAt = DateTime.now();
+    });
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+            content: Text('Sinkronisasi data kos berhasil.'),
+            backgroundColor: Color(0xFF0F766E),
+            duration: Duration(seconds: 2),
+        ),
+    );
+}
 
     void _showTemaBottomSheet() {
         showModalBottomSheet(
@@ -382,17 +385,51 @@ class _LainnyaPageState extends State<LainnyaPage> {
                     child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                            _buildCardWrapper(
-                                child: Column(
-                                    children: [
-                                        _buildPropertyHeaderInfo(),
-                                        const Padding(
-                                            padding: EdgeInsets.symmetric(vertical: 16.0),
-                                            child: Divider(height: 1, color: Color(0xFFF1F5F9)),
+                            StreamBuilder<DatabaseEvent>(
+                                stream: FirebaseDatabase.instance
+                                    .ref()
+                                    .child('users_data/${FirebaseAuth.instance.currentUser?.uid ?? ''}')
+                                    .onValue,
+                                builder: (context, snapshot) {
+                                    String propertyName = '';
+                                    int totalRooms = 0;
+                                    int occupiedRooms = 0;
+
+                                    if (snapshot.hasData && snapshot.data!.snapshot.value != null) {
+                                        try {
+                                            final Map<dynamic, dynamic> userData =
+                                                snapshot.data!.snapshot.value as Map<dynamic, dynamic>;
+                                            if (userData['profile'] is Map) {
+                                                propertyName = ((userData['profile'] as Map)['property_name']?.toString() ?? '');
+                                            }
+                                            if (userData['rooms'] is Map) {
+                                                (userData['rooms'] as Map).forEach((_, v) {
+                                                    totalRooms++;
+                                                    if (v is Map && v['availability_status'] == 'occupied') {
+                                                        occupiedRooms++;
+                                                    }
+                                                });
+                                            }
+                                        } catch (_) {}
+                                    }
+
+                                    return _buildCardWrapper(
+                                        child: Column(
+                                            children: [
+                                                _buildPropertyHeaderInfo(
+                                                    propertyName: propertyName,
+                                                    totalRooms: totalRooms,
+                                                    occupiedRooms: occupiedRooms,
+                                                ),
+                                                const Padding(
+                                                    padding: EdgeInsets.symmetric(vertical: 16.0),
+                                                    child: Divider(height: 1, color: Color(0xFFF1F5F9)),
+                                                ),
+                                                _buildSyncStatusRow(),
+                                            ],
                                         ),
-                                        _buildSyncStatusRow(),
-                                    ],
-                                ),
+                                    );
+                                },
                             ),
                             const SizedBox(height: 16),
                             
@@ -417,22 +454,30 @@ class _LainnyaPageState extends State<LainnyaPage> {
             child: child,
         );
     }
-
-    Widget _buildPropertyHeaderInfo() {
-        return Row(
-            children: [
-                Expanded(
-                    child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                            Text('PROPERTI AKTIF', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w400, color: _textSlateMuted, letterSpacing: 0.5)),
-                            const SizedBox(height: 4),
-                            Text('Griya Utama', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w400, color: _textSlatePrimary)),
-                            const SizedBox(height: 6),
-                            Text('15 Kamar • 13 Terisi (87% Okupansi)', style: TextStyle(fontSize: 14, color: _tealPrimary, fontWeight: FontWeight.w400)),
-                        ],
-                    ),
+Widget _buildPropertyHeaderInfo({
+    String propertyName = '',
+    int totalRooms = 0,
+    int occupiedRooms = 0,
+}) {
+    final String displayName = propertyName.isEmpty ? 'Properti Anda' : propertyName;
+    final int pct = totalRooms > 0 ? (occupiedRooms / totalRooms * 100).round() : 0;
+    final String statsLine = totalRooms == 0
+        ? 'Belum ada kamar terdaftar'
+        : '$totalRooms Kamar • $occupiedRooms Terisi ($pct% Okupansi)';
+    return Row(
+        children: [
+            Expanded(
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                        Text('PROPERTI AKTIF', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w400, color: _textSlateMuted, letterSpacing: 0.5)),
+                        const SizedBox(height: 4),
+                        Text(displayName, style: TextStyle(fontSize: 20, fontWeight: FontWeight.w500, color: _textSlatePrimary)),
+                        const SizedBox(height: 6),
+                        Text(statsLine, style: TextStyle(fontSize: 14, color: _tealPrimary, fontWeight: FontWeight.w400)),
+                    ],
                 ),
+            ),
                 TextButton(
                     onPressed: () {},
                     style: TextButton.styleFrom(
@@ -445,20 +490,35 @@ class _LainnyaPageState extends State<LainnyaPage> {
             ],
         );
     }
-
-    Widget _buildSyncStatusRow() {
-        return Row(
-            children: [
-                _isSyncing
-                    ? SizedBox(width: 18, height: 18, child: CircularProgressIndicator(color: _tealPrimary, strokeWidth: 2))
-                    : Icon(Icons.verified_user_rounded, color: _tealPrimary, size: 20),
-                const SizedBox(width: 12),
-                Expanded(
-                    child: Text(
-                        _isSyncing ? 'Mengunduh data buku kas...' : 'Terakhir sinkronisasi: Hari ini 15:32',
-                        style: TextStyle(fontSize: 13, color: _textSlateMuted, fontWeight: FontWeight.w400),
-                    ),
+Widget _buildSyncStatusRow() {
+    String lastSyncText = 'Belum pernah disinkronisasi';
+    if (_lastSyncAt != null) {
+        final DateTime now = DateTime.now();
+        final Duration diff = now.difference(_lastSyncAt!);
+        final String hh = _lastSyncAt!.hour.toString().padLeft(2, '0');
+        final String mm = _lastSyncAt!.minute.toString().padLeft(2, '0');
+        if (diff.inMinutes < 1) {
+            lastSyncText = 'Baru saja disinkronkan';
+        } else if (diff.inHours < 1) {
+            lastSyncText = 'Disinkronkan ${diff.inMinutes} menit lalu';
+        } else if (now.year == _lastSyncAt!.year && now.month == _lastSyncAt!.month && now.day == _lastSyncAt!.day) {
+            lastSyncText = 'Disinkronkan hari ini $hh:$mm';
+        } else {
+            lastSyncText = 'Disinkronkan ${_lastSyncAt!.day}/${_lastSyncAt!.month} $hh:$mm';
+        }
+    }
+    return Row(
+        children: [
+            _isSyncing
+                ? SizedBox(width: 18, height: 18, child: CircularProgressIndicator(color: _tealPrimary, strokeWidth: 2))
+                : Icon(Icons.verified_user_rounded, color: _tealPrimary, size: 20),
+            const SizedBox(width: 12),
+            Expanded(
+                child: Text(
+                    _isSyncing ? 'Menyegarkan data...' : lastSyncText,
+                    style: TextStyle(fontSize: 13, color: _textSlateMuted, fontWeight: FontWeight.w400),
                 ),
+            ),
                 if (!_isSyncing)
                     InkWell(
                         onTap: _handleSync,

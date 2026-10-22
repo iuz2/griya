@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_database/firebase_database.dart';
+import 'package:url_launcher/url_launcher.dart'; // REVISI MUTLAK: Mendukung fungsionalitas kirim pesan otomatis WhatsApp
 import 'detail_penyewa_page.dart';
 import 'catat_pembayaran_page.dart';
 
@@ -11,6 +12,61 @@ class DetailKamarPage extends StatelessWidget {
         Key? key,
         required this.kamar,
     }) : super(key: key);
+
+    // KODE BANTUAN LOGIKAL: Format Ribuan Rupiah Independen
+    String _formatRupiah(dynamic nominal) {
+        final String raw = (nominal ?? 0).toString();
+        final String formatted = raw.replaceAllMapped(
+            RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'), 
+            (Match m) => '${m[1]}.'
+        );
+        return 'Rp $formatted';
+    }
+
+    // KODE BANTUAN LOGIKAL: Format Nomor Telepon Internasional Per 4 Digit (+62 8xx-xxxx-xxxx)
+    // LOKASI: Ganti fungsi _formatPhoneNumber lama Anda dengan logika presisi ini:
+    String _formatPhoneNumber(String rawNumber) {
+        String num = rawNumber.replaceAll(RegExp(r'[^\d]'), '');
+        if (num.isEmpty || num == '-') return '-';
+        
+        // Standarisasi awalan angka murni
+        if (num.startsWith('0')) {
+            num = num.substring(1);
+        } else if (num.startsWith('62')) {
+            num = num.substring(2);
+        }
+
+        // Jika nomor terlalu pendek, kembalikan polosan dengan awalan +62
+        if (num.length < 9) return '+62 $num';
+
+        // Memotong string secara dinamis sesuai struktur standard operator Indonesia
+        final String prefix = num.substring(0, 3);      // Misal: 851
+        final String middle = num.substring(3, 7);      // Misal: 2260
+        final String end = num.substring(7);            // Misal: 2393
+
+        return '+62 $prefix-$middle-$end';
+    }
+
+    // KODE BANTUAN LOGIKAL: Eksekusi Peluncuran Aplikasi WhatsApp Mandiri
+    Future<void> _launchWhatsApp(String phone) async {
+        String cleanedPhone = phone.replaceAll(RegExp(r'[^\d]'), '');
+        if (cleanedPhone.startsWith('0')) {
+            cleanedPhone = '62${cleanedPhone.substring(1)}';
+        }
+        
+        final Uri whatsappUri = Uri.parse("whatsapp://send?phone=$cleanedPhone&text=Halo,%20ini%20dari%20Pengelola%20Kos%20Griya.");
+        try {
+            if (await canLaunchUrl(whatsappUri)) {
+                await launchUrl(whatsappUri);
+            } else {
+                // Skenario darurat jika URI intent bawaan terhalang
+                final Uri webUri = Uri.parse("https://wa.me/$cleanedPhone");
+                await launchUrl(webUri, mode: LaunchMode.externalApplication);
+            }
+        } catch (_) {
+            // Mengisolasi potensi crash kompilasi runtime web/android
+        }
+    }
 
     @override
     Widget build(BuildContext context) {
@@ -23,7 +79,6 @@ class DetailKamarPage extends StatelessWidget {
         final String currentUid = FirebaseAuth.instance.currentUser?.uid ?? '';
         final String roomId = (kamar['room_id'] ?? '').toString();
 
-        // Jalur referensi database murni sesuai struktur ekspor RTDB Anda
         final DatabaseReference roomRef = FirebaseDatabase.instance
             .ref()
             .child('users_data/$currentUid/rooms/$roomId');
@@ -52,33 +107,32 @@ class DetailKamarPage extends StatelessWidget {
                         return const Center(child: CircularProgressIndicator(color: tealPrimary));
                     }
 
-                    // Ambil blueprint dari database server jika tersedia, gunakan data lemparan sebagai fallback
                     Map<dynamic, dynamic> dbData = {};
                     if (snapshot.hasData && snapshot.data!.snapshot.value != null) {
                         dbData = snapshot.data!.snapshot.value as Map<dynamic, dynamic>;
                     }
 
-                    // Parsing Variabel Riil Sinkron Database Anda
                     final String nomorKamar = (dbData['room_name'] ?? kamar['nomor_kamar'] ?? '-').toString();
                     final String roomType = (dbData['room_type'] ?? kamar['room_type'] ?? 'Standard').toString();
                     final int hargaRaw = dbData['price'] ?? kamar['harga_sewa'] ?? 0;
                     final String availability = (dbData['availability_status'] ?? '').toString();
                     final bool hasPending = dbData['has_pending'] ?? false;
 
-                    // Konversi Status Lokalisasi Visual V4
                     String statusKamar = 'Kosong';
                     if (availability == 'occupied') {
                         statusKamar = hasPending ? 'Belum Bayar' : 'Terisi';
                     }
 
-                    // Data Dinamis Opsional (Sesuai ketersediaan mapping node penyewa Anda nanti)
                     final String namaPenghuni = availability == 'occupied' ? (dbData['tenant_name'] ?? 'Penyewa Aktif').toString() : 'Belum Ada Penghuni';
                     final String telepon = (dbData['tenant_phone'] ?? '-').toString();
                     final String alamat = (dbData['tenant_address'] ?? '-').toString();
                     final String tanggalMasuk = (dbData['start_date'] ?? '-').toString();
                     final String jatuhTempo = (dbData['due_date'] ?? '15 tiap bulan').toString();
                     final String statusPembayaran = hasPending ? 'Belum Lunas' : (availability == 'occupied' ? 'Lunas' : '-');
-                    final String totalTunggakan = hasPending ? 'Rp ${dbData['pending_amount'] ?? hargaRaw}' : '0';
+                    
+                    // REVISI: Konversi Angka Tunggakan menjadi format Rupiah valid
+                    final int pendingAmountRaw = dbData['pending_amount'] ?? (hasPending ? hargaRaw : 0);
+                    final String totalTunggakan = _formatRupiah(pendingAmountRaw);
                     final String catatan = (dbData['notes'] ?? 'Tidak ada catatan tambahan.').toString();
 
                     final bool isTerisi = availability == 'occupied';
@@ -133,15 +187,20 @@ class DetailKamarPage extends StatelessWidget {
                                                 padding: EdgeInsets.symmetric(vertical: 16.0),
                                                 child: Divider(height: 1, color: Color(0xFFF1F5F9)),
                                             ),
-                                            _buildDataRowItem("Harga Sewa", 'Rp $hargaRaw / bulan', tealPrimary),
-                                            const Divider(height: 16, color: Color(0xFFF1F5F9)),
+                                            // REVISI: Harga menerapkan format Rupiah bersih
+                                            _buildDataRowItem("Harga Sewa", '${_formatRupiah(hargaRaw)} / bulan', tealPrimary),
+                                            const Divider(height: 1, color: Color(0xFFF1F5F9)),
+                                            const SizedBox(height: 16),
                                             _buildDataRowItem("Tanggal Masuk", tanggalMasuk, textSlatePrimary),
-                                            const Divider(height: 16, color: Color(0xFFF1F5F9)),
+                                            const Divider(height: 1, color: Color(0xFFF1F5F9)),
+                                            const SizedBox(height: 16),
                                             _buildDataRowItem("Siklus Jatuh Tempo", jatuhTempo, textSlatePrimary),
-                                            const Divider(height: 16, color: Color(0xFFF1F5F9)),
+                                            const Divider(height: 1, color: Color(0xFFF1F5F9)),
+                                            const SizedBox(height: 16),
                                             _buildDataRowItem("Status Invoice", statusPembayaran, isLunas ? tealPrimary : const Color(0xFF991B1B)),
                                             if (hasPending) ...[
-                                                const Divider(height: 16, color: Color(0xFFF1F5F9)),
+                                                const Divider(height: 1, color: Color(0xFFF1F5F9)),
+                                                const SizedBox(height: 16),
                                                 _buildDataRowItem("Total Tunggakan", totalTunggakan, const Color(0xFF991B1B)),
                                             ],
                                         ],
@@ -164,7 +223,10 @@ class DetailKamarPage extends StatelessWidget {
                                                 _buildMenuRowItem("Proses Ganti / Alih Penghuni", Icons.published_with_changes_rounded, () {
                                                     Navigator.push(context, MaterialPageRoute(builder: (context) => DetailPenyewaPage(isEditMode: true, isReadOnly: false, penyewa: dummyPenyewaData)));
                                                 }),
-                                                if (telepon != '-') _buildMenuRowItem("Hubungi Penghuni (WhatsApp)", Icons.chat_bubble_outline_rounded, () {}),
+                                                // REVISI: Tombol WA diaktifkan fungsionalitas kirim pesan
+                                                if (telepon != '-') _buildMenuRowItem("Hubungi Penghuni (WhatsApp)", Icons.chat_bubble_outline_rounded, () {
+                                                    _launchWhatsApp(telepon);
+                                                }),
                                             ],
                                         ),
                                     ),
@@ -180,8 +242,10 @@ class DetailKamarPage extends StatelessWidget {
                                             children: [
                                                 const Text('Biodata Alamat Asal', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w400, color: textSlatePrimary)),
                                                 const SizedBox(height: 14),
-                                                _buildDataRowItem("Nomor Telepon", telepon, textSlatePrimary),
-                                                const Divider(height: 16, color: Color(0xFFF1F5F9)),
+                                                // REVISI: Tampilan nomor HP dipisahkan terstruktur per 4 digit dengan awalan +62
+                                                _buildDataRowItem("Nomor Telepon", _formatPhoneNumber(telepon), textSlatePrimary),
+                                                const Divider(height: 1, color: Color(0xFFF1F5F9)),
+                                                const SizedBox(height: 16),
                                                 _buildDataRowItem("Alamat KTP Asal", alamat, textSlatePrimary),
                                             ],
                                         ),
@@ -209,13 +273,12 @@ class DetailKamarPage extends StatelessWidget {
                                     child: ElevatedButton(
                                         onPressed: () {
                                             if (isTerisi) {
-                                                // Paket gabungan data murni server & fallback data lemparan internal
                                                 final Map<String, dynamic> paketLembaranKamar = {
                                                     'room_id': roomId,
                                                     'room_name': nomorKamar,
                                                     'tenant_name': namaPenghuni,
                                                     'price': hargaRaw,
-                                                    'pending_amount': dbData['pending_amount'] ?? (hasPending ? hargaRaw : 0),
+                                                    'pending_amount': pendingAmountRaw,
                                                 };
                                                 
                                                 Navigator.push(
@@ -280,14 +343,33 @@ class DetailKamarPage extends StatelessWidget {
         );
     }
 
+    // REVISI MUTLAK: Perubahan total struktur ListTile lama menjadi Material + InkWell murni demi menjaga ink splash efek riak air agar tidak bocor/tertutup dekorasi card
     Widget _buildMenuRowItem(String title, IconData icon, VoidCallback onTap) {
-        return ListTile(
-            onTap: onTap,
-            dense: true,
-            contentPadding: EdgeInsets.zero,
-            leading: Icon(icon, color: const Color(0xFF0F766E), size: 20),
-            title: Text(title, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w400, color: Color(0xFF1E293B))),
-            trailing: const Icon(Icons.arrow_forward_ios_rounded, size: 12, color: Color(0xFF94A3B8)),
+        return Container(
+            margin: const EdgeInsets.only(top: 4, bottom: 4),
+            child: Material(
+                color: Colors.transparent,
+                child: InkWell(
+                    onTap: onTap,
+                    borderRadius: BorderRadius.circular(12),
+                    child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 12.0, horizontal: 4.0),
+                        child: Row(
+                            children: [
+                                Icon(icon, color: const Color(0xFF0F766E), size: 20),
+                                const SizedBox(width: 14),
+                                Expanded(
+                                    child: Text(
+                                        title, 
+                                        style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w400, color: Color(0xFF1E293B)),
+                                    ),
+                                ),
+                                const Icon(Icons.arrow_forward_ios_rounded, size: 12, color: Color(0xFF94A3B8)),
+                            ],
+                        ),
+                    ),
+                ),
+            ),
         );
     }
 }

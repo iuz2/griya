@@ -49,11 +49,50 @@ class _RegisterPageState extends State<RegisterPage> {
                 email: email,
                 password: password,
             );
-
-            if (suksesKodePublik != null) {
-                _showSnackBar("Daftar Berhasil!\nKode publik: $suksesKodePublik", _tealPrimary);
-                if (mounted) Navigator.pop(context);
-            }
+if (suksesKodePublik != null) {
+    if (!mounted) return;
+    await showDialog(
+        context: context,
+        barrierDismissible: false,
+        builder: (ctx) => AlertDialog(
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+            title: const Text('Pendaftaran Berhasil'),
+            content: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                    const Text('Simpan kode publik ini. Kode ini dipakai penyewa untuk terhubung ke properti Anda.'),
+                    const SizedBox(height: 16),
+                    Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                            color: const Color(0xFFF1F5F9),
+                            borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: SelectableText(
+                            suksesKodePublik,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.bold,
+                                letterSpacing: 1.5,
+                                color: Color(0xFF0F766E),
+                            ),
+                        ),
+                    ),
+                ],
+            ),
+            actions: [
+                TextButton(
+                    onPressed: () => Navigator.of(ctx).pop(),
+                    child: const Text('Mengerti'),
+                ),
+            ],
+        ),
+    );
+    if (mounted) Navigator.pop(context);
+}
         } catch (error) {
             _showSnackBar(error.toString(), Colors.redAccent);
         } finally {

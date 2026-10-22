@@ -1,7 +1,12 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_database/firebase_database.dart';
-import 'catat_pembayaran_page.dart';
+import 'package:crypto/crypto.dart';
+import 'catat_pembayaran_page.dart'; 
+import '../../widgets/kwitansi_digital.dart';
+import '../../widgets/confirm_dialog.dart';
+import '../../utils/png_saver.dart';
 
 class PembayaranPage extends StatefulWidget {
     const PembayaranPage({Key? key}) : super(key: key);
@@ -22,11 +27,19 @@ class _PembayaranPageState extends State<PembayaranPage> {
     final Color _textSlateMuted = const Color(0xFF64748B);
     final Color _borderSlateLight = const Color(0xFFCFD8DC);
 
-    final Color _statusPending = const Color(0xFFD97706);  // Amber V4
-    final Color _statusBerhasil = const Color(0xFF059669); // Emerald V4
-    final Color _statusDitolak = const Color(0xFFDC2626);  // Crimson V4
+    final Color _statusPending = const Color(0xFFD97706);  
+    final Color _statusBerhasil = const Color(0xFF059669); 
+    final Color _statusDitolak = const Color(0xFFDC2626);  
 
     final String _currentUid = FirebaseAuth.instance.currentUser?.uid ?? '';
+    Map<dynamic, dynamic> _publicIncomingPayments = {};
+    String _cachedPropertyId = '';
+
+    // Variabel Cache Lokal untuk Mencegah Layar Blank Putih Saat Reload Mulus
+    List<Map<String, dynamic>> _cachedLiveAllPembayaran = [];
+    int _cachedCountPending = 0;
+    int _cachedCountBerhasil = 0;
+    int _cachedCountDitolak = 0;
 
     @override
     void dispose() {
@@ -34,49 +47,308 @@ class _PembayaranPageState extends State<PembayaranPage> {
         super.dispose();
     }
 
-    // Pemetaan data lokal dari snapshot Firebase RTDB secara dinamis
+    String _formatRupiah(dynamic nominal) {
+        final String raw = (nominal ?? 0).toString().replaceAll(RegExp(r'[^\d]'), '');
+        final int value = int.tryParse(raw) ?? 0;
+        final String formatted = value.toString().replaceAllMapped(
+            RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'), 
+            (Match m) => '${m[1]}.'
+        );
+        return 'Rp $formatted';
+    }
+
     List<Map<String, dynamic>> _parseAndFilterData(List<Map<String, dynamic>> rawList) {
         return rawList.where((item) {
-            final matchesFilter = _selectedFilter == 'Semua' || item['status'] == _selectedFilter;
-            final matchesSearch = item['kamar']!.toLowerCase().contains(_searchQuery.toLowerCase()) ||
-                    item['penyewa']!.toLowerCase().contains(_searchQuery.toLowerCase());
+            final String statusVisual = item['status']?.toString() ?? 'Pending';
+            
+            bool matchesFilter = _selectedFilter == 'Semua';
+            if (_selectedFilter == 'Pending') matchesFilter = (statusVisual == 'Pending' || statusVisual == 'Web Publik');
+            if (_selectedFilter == 'Berhasil') matchesFilter = statusVisual == 'Berhasil';
+            if (_selectedFilter == 'Ditolak') matchesFilter = statusVisual == 'Ditolak';
+
+            final matchesSearch = item['penyewa']!.toLowerCase().contains(_searchQuery.toLowerCase()) ||
+                    item['kamar']!.toLowerCase().contains(_searchQuery.toLowerCase());
             return matchesFilter && matchesSearch;
         }).toList();
     }
 
-    // Modifikasi Aksi Verifikasi: Update status transaksi real-time ke Firebase
-    void _updateStatusTransaksi(String paymentId, String statusBaru) async {
-        if (paymentId.isEmpty) return;
+    void _fetchPublicPayments(String propertyId) {
+        if (propertyId.isEmpty || _cachedPropertyId == propertyId) return;
+        _cachedPropertyId = propertyId;
 
-        final DatabaseReference dbRef = FirebaseDatabase.instance.ref()
-            .child('users_data/$_currentUid/laporan_kas/$paymentId');
-
-        try {
-            // Jika dikonfirmasi berhasil, pastikan penulisan format huruf kapital awal terjaga konsisten
-            String formatStatus = 'Pending';
-            if (statusBaru == 'Berhasil') formatStatus = 'Berhasil';
-            if (statusBaru == 'Ditolak') formatStatus = 'Ditolak';
-
-            await dbRef.update({
-                'status': formatStatus,
+        FirebaseDatabase.instance.ref()
+            .child('public_data/$propertyId/incoming_payments')
+            .onValue.listen((event) {
+                if (event.snapshot.exists && event.snapshot.value != null) {
+                    if (mounted) {
+                        setState(() {
+                            _publicIncomingPayments = event.snapshot.value as Map<dynamic, dynamic>;
+                        });
+                    }
+                } else {
+                    if (mounted) {
+                        setState(() {
+                            _publicIncomingPayments = {};
+                        });
+                    }
+                }
             });
-            
-            _showSnackBar("Status transaksi berhasil diperbarui menjadi $formatStatus!", _tealPrimary);
+    }
+
+    void _manualRefreshData() async {
+        try {
+            final DataSnapshot testSnap = await FirebaseDatabase.instance.ref()
+                .child('users_data/$_currentUid/profile').get();
+            if (testSnap.exists) {
+                _showSnackBar("🔄 Sinkronisasi berhasil! Data ter-update realtime.", _statusBerhasil);
+                setState(() {});
+            } else {
+                _showSnackBar("⚠️ Gagal memuat profil, periksa izin database Anda.", _statusDitolak);
+            }
         } catch (e) {
-            _showSnackBar("Gagal memperbarui status: ${e.toString()}", _statusDitolak);
+            _showSnackBar("🚨 Koneksi Gagal: Terjadi masalah jaringan internet!", _statusDitolak);
         }
     }
+void _updateStatusTransaksi(Map<String, dynamic> txData, String statusBaru) async {
+    final String paymentId = txData['payment_id'] ?? '';
+    if (paymentId.isEmpty) return;
 
-    void _showSnackBar(String message, Color bgColor) {
-        ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(message), backgroundColor: bgColor),
-        );
+    final bool isVerify = statusBaru == 'Berhasil';
+    final bool confirmed = await showConfirmDialog(
+        context,
+        title: isVerify ? 'Verifikasi Pembayaran?' : 'Tolak Pembayaran?',
+        message: isVerify
+            ? 'Transaksi akan ditandai berhasil dan dihitung dalam total pemasukan properti.'
+            : 'Transaksi akan ditandai ditolak dan tidak dihitung dalam total pemasukan properti.',
+        confirmLabel: isVerify ? 'Verifikasi' : 'Tolak',
+        tone: isVerify ? ConfirmTone.neutral : ConfirmTone.danger,
+    );
+    if (!confirmed) return;
+    if (!mounted) return;
+
+        final DatabaseReference rootRef = FirebaseDatabase.instance.ref();
+        final String dbStatus = (statusBaru == 'Berhasil') ? 'verified' : 'rejected';
+
+        try {
+            await rootRef.child('users_data/$_currentUid/payments/$paymentId').update({
+                'amount': txData['nominal_raw'],
+                'payment_id': paymentId,
+                'payment_period': txData['tanggal'],
+                'room_id': txData['room_id_raw'],
+                'status': dbStatus,
+                'verified_at': ServerValue.timestamp,
+            });
+
+            if (txData['is_from_public'] == true && txData['property_id_raw'] != null) {
+                await rootRef.child('public_data/${txData['property_id_raw']}/incoming_payments/$paymentId').remove();
+            }
+            
+            _showSnackBar("Transaksi berhasil diverifikasi sebagai $statusBaru!", _statusBerhasil);
+        } catch (e) {
+            _showSnackBar("Gagal memproses verifikasi: ${e.toString()}", _statusDitolak);
+        }
+    }
+void _arsipkanTransaksi(Map<String, dynamic> data) async {
+    final String paymentId = data['payment_id'] ?? '';
+    if (paymentId.isEmpty) return;
+
+    if (data['is_from_public'] == true) {
+        _showSnackBar("Transaksi portal web harus diverifikasi atau ditolak dulu.", _statusPending);
+        return;
     }
 
-    void _showDetailBottomSheet(Map<String, dynamic> data) {
+    final confirmed = await showConfirmDialog(
+        context,
+        title: 'Arsipkan Transaksi?',
+        message: 'Transaksi akan dihapus dari daftar dan tidak dihitung dalam total pemasukan. Tindakan ini tidak bisa dibatalkan.',
+        confirmLabel: 'Arsipkan',
+        tone: ConfirmTone.danger,
+    );
+    if (!confirmed) return;
+
+    try {
+        await FirebaseDatabase.instance
+            .ref()
+            .child('users_data/$_currentUid/payments/$paymentId')
+            .update({
+                'is_archived': true,
+                'archived_at': ServerValue.timestamp,
+            });
+        _showSnackBar("Transaksi berhasil diarsipkan.", _statusBerhasil);
+    } catch (e) {
+        _showSnackBar("Gagal mengarsipkan transaksi.", _statusDitolak);
+    }
+}
+
+void _showSnackBar(String message, Color bgColor) {
+    ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(message), backgroundColor: bgColor, duration: const Duration(seconds: 2)),
+    );
+}
+Future<void> _shareKwitansi(Map<String, dynamic> data) async {
+    if (_cachedPropertyId.isEmpty) {
+        _showSnackBar("Data properti belum termuat. Coba lagi.", _statusPending);
+        return;
+    }
+
+    final String paymentId = (data['payment_id'] ?? '').toString();
+    final int amount = (data['nominal_raw'] is int) ? data['nominal_raw'] as int : 0;
+    final String period = (data['tanggal'] ?? '-').toString();
+    final int ts = (data['timestamp'] is int) ? data['timestamp'] as int : 0;
+
+    if (paymentId.isEmpty || amount <= 0) {
+        _showSnackBar("Data transaksi tidak lengkap untuk membuat kwitansi.", _statusDitolak);
+        return;
+    }
+String propertyName = '';
+try {
+    final snap = await FirebaseDatabase.instance
+        .ref()
+        .child('users_data/$_currentUid/profile/property_name')
+        .get();
+    if (snap.exists && snap.value != null) {
+        propertyName = snap.value.toString();
+    }
+} catch (_) {}
+
+String waNumber = '';
+final String tenantId = (data['tenant_id'] ?? '').toString();
+if (tenantId.isNotEmpty) {
+    try {
+        final snap = await FirebaseDatabase.instance
+            .ref()
+            .child('users_data/$_currentUid/tenants/$tenantId/tenant_phone')
+            .get();
+        if (snap.exists && snap.value != null) {
+            waNumber = snap.value.toString();
+        }
+    } catch (_) {}
+}
+
+    final String payload = '$paymentId|$amount|$period|$ts|$_cachedPropertyId';
+    final String hash = sha256.convert(utf8.encode(payload)).toString();
+    final String qrData = 'GRY-VERIFY:$paymentId:${hash.substring(0, 16)}';
+
+    final GlobalKey boundaryKey = GlobalKey();
+
+    if (!mounted) return;
+    await showDialog(
+        context: context,
+        builder: (ctx) {
+            return Dialog(
+                insetPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 32),
+                backgroundColor: Colors.white,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 720, maxWidth: 760),
+                    child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                            Flexible(
+                                child: SingleChildScrollView(
+                                    child: RepaintBoundary(
+                                        key: boundaryKey,
+                                        child: KwitansiDigital(
+                                            propertyName: propertyName,
+                                            propertyCode: _cachedPropertyId,
+                                            paymentId: paymentId,
+                                            tenantName: (data['penyewa'] ?? '-').toString(),
+                                            roomName: (data['kamar'] ?? '-').toString(),
+                                            period: period,
+                                            amount: amount,
+                                            method: (data['metode'] ?? '-').toString(),
+                                            status: (data['status'] ?? '-').toString(),
+                                            verifiedAtMs: ts,
+                                            qrData: qrData,
+                                        ),
+                                    ),
+                                ),
+                            ),
+                            const Divider(height: 1),
+                            Padding(
+                                padding: const EdgeInsets.all(12),
+                                child: Row(
+                                    children: [
+                                        Expanded(
+                                            child: OutlinedButton(
+                                                onPressed: () => Navigator.pop(ctx),
+                                                style: OutlinedButton.styleFrom(
+                                                    padding: const EdgeInsets.symmetric(vertical: 14),
+                                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                                                ),
+                                                child: const Text('Tutup'),
+                                            ),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Expanded(
+                                            child: OutlinedButton(
+                                                onPressed: () async {
+                                                    final bytes = await captureWidgetAsPng(boundaryKey, pixelRatio: 3.0);
+                                                    if (bytes == null) {
+                                                        if (mounted) _showSnackBar("Gagal membuat gambar kwitansi.", _statusDitolak);
+                                                        return;
+                                                    }
+                                                    if (mounted) Navigator.pop(ctx);
+                                                    try {
+                                                        final shortId = paymentId.length >= 8 ? paymentId.substring(0, 8) : paymentId;
+                                                        await savePng(bytes, 'kwitansi_$shortId.png');
+                                                    } catch (e) {
+                                                        if (mounted) _showSnackBar("Gagal menyimpan kwitansi.", _statusDitolak);
+                                                    }
+                                                },
+                                                style: OutlinedButton.styleFrom(
+                                                    padding: const EdgeInsets.symmetric(vertical: 14),
+                                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                                                ),
+                                                child: const Text('Simpan'),
+                                            ),
+                                        ),
+                                        if (waNumber.isNotEmpty) ...[
+                                            const SizedBox(width: 8),
+                                            Expanded(
+                                                child: ElevatedButton(
+                                                    onPressed: () async {
+                                                        final bytes = await captureWidgetAsPng(boundaryKey, pixelRatio: 3.0);
+                                                        if (bytes == null) {
+                                                            if (mounted) _showSnackBar("Gagal membuat gambar kwitansi.", _statusDitolak);
+                                                            return;
+                                                        }
+                                                        if (mounted) Navigator.pop(ctx);
+                                                        try {
+                                                            final shortId = paymentId.length >= 8 ? paymentId.substring(0, 8) : paymentId;
+                                                            final text = 'Kwitansi pembayaran sewa periode $period. Terima kasih.';
+                                                            await sharePng(bytes, 'kwitansi_$shortId.png', phone: waNumber, text: text);
+                                                        } catch (e) {
+                                                            if (mounted) _showSnackBar("Gagal mengirim kwitansi.", _statusDitolak);
+                                                        }
+                                                    },
+                                                    style: ElevatedButton.styleFrom(
+                                                        backgroundColor: _tealPrimary,
+                                                        foregroundColor: Colors.white,
+                                                        elevation: 0,
+                                                        padding: const EdgeInsets.symmetric(vertical: 14),
+                                                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                                                    ),
+                                                    child: const Text('Kirim WA'),
+                                                ),
+                                            ),
+                                        ],
+                                    ],
+                                ),
+                            ),
+                        ],
+                    ),
+                ),
+            );
+        },
+    );
+}
+
+void _showDetailBottomSheet(Map<String, dynamic> data) {
+        final String statusText = data['status'] ?? 'Pending';
         Color badgeColor = _statusPending;
-        if (data['status'] == 'Berhasil') badgeColor = _statusBerhasil;
-        if (data['status'] == 'Ditolak') badgeColor = _statusDitolak;
+        if (statusText == 'Berhasil') badgeColor = _statusBerhasil;
+        if (statusText == 'Ditolak') badgeColor = _statusDitolak;
 
         showModalBottomSheet(
             context: context,
@@ -125,7 +397,7 @@ class _PembayaranPageState extends State<PembayaranPage> {
                                                     borderRadius: BorderRadius.circular(8),
                                                 ),
                                                 child: Text(
-                                                    data['status'].toString().toUpperCase(),
+                                                    statusText.toUpperCase(),
                                                     style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: badgeColor),
                                                 ),
                                             ),
@@ -165,20 +437,19 @@ class _PembayaranPageState extends State<PembayaranPage> {
                                     Text('Informasi Transaksi', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w400, color: _textSlatePrimary)),
                                     const SizedBox(height: 12),
                                     _buildDetailItem('Metode Bayar', data['metode']),
-                                    _buildDetailItem('Tanggal Bayar', data['tanggal']),
-                                    _buildDetailItem('Nomor Referensi', data['referensi']),
+                                    _buildDetailItem('Periode Sewa', data['tanggal']),
+                                    _buildDetailItem('ID Referensi', data['referensi']),
                                     
                                     const SizedBox(height: 24),
                                     
-                                    // Fungsional Tombol Aksi Real Terintegrasi Database Server
-                                    if (data['status'] == 'Pending') ...[
+                                    if (statusText == 'Pending' || statusText == 'Web Publik') ...[
                                         _buildBottomSheetButton(
                                             label: 'Verifikasi Pembayaran',
                                             icon: Icons.check_circle_outline_rounded,
                                             color: _statusBerhasil,
                                             onPressed: () {
                                                 Navigator.pop(context);
-                                                _updateStatusTransaksi(data['payment_id'], 'Berhasil');
+                                                _updateStatusTransaksi(data, 'Berhasil');
                                             },
                                         ),
                                         const SizedBox(height: 12),
@@ -188,31 +459,40 @@ class _PembayaranPageState extends State<PembayaranPage> {
                                             color: _statusDitolak,
                                             onPressed: () {
                                                 Navigator.pop(context);
-                                                _updateStatusTransaksi(data['payment_id'], 'Ditolak');
+                                                _updateStatusTransaksi(data, 'Ditolak');
                                             },
                                         ),
-                                    ] else if (data['status'] == 'Berhasil') ...[
+                                    ] else ...[
+                                        if (statusText == 'Berhasil') ...[
+                                            _buildBottomSheetButton(
+                                                label: 'Bagikan Kwitansi',
+                                                icon: Icons.ios_share_rounded,
+                                                color: const Color(0xFF1F2937),
+                                                onPressed: () {
+                                                    Navigator.pop(context);
+                                                    _shareKwitansi(data);
+                                                },
+                                            ),
+                                            const SizedBox(height: 12),
+                                        ],
                                         _buildBottomSheetButton(
-                                            label: 'Lihat Struk Bukti Bayar',
-                                            icon: Icons.receipt_long_rounded,
+                                            label: 'Tutup Detail',
+                                            icon: Icons.close_rounded,
                                             color: _tealPrimary,
-                                            onPressed: () {
-                                                Navigator.pop(context);
-                                                if (data['proof_url'] != null && data['proof_url'].toString().isNotEmpty) {
-                                                    // Logika penampil struk terlampir publik jika dibutuhkan
-                                                    _showSnackBar("Tautan berkas bukti transfer tersedia murni di Storage", _tealPrimary);
-                                                } else {
-                                                    _showSnackBar("Transaksi tunai tidak memiliki bukti unggahan foto.", _textSlateMuted);
-                                                }
-                                            },
-                                        ),
-                                    ] else if (data['status'] == 'Ditolak') ...[
-                                        _buildBottomSheetButton(
-                                            label: 'Lihat Alasan Penolakan',
-                                            icon: Icons.info_outline_rounded,
-                                            color: _textSlatePrimary,
                                             onPressed: () => Navigator.pop(context),
                                         ),
+                                        if (data['is_from_public'] != true) ...[
+                                            const SizedBox(height: 12),
+                                            _buildBottomSheetButton(
+                                                label: 'Arsipkan Transaksi',
+                                                icon: Icons.archive_outlined,
+                                                color: _statusDitolak,
+                                                onPressed: () {
+                                                    Navigator.pop(context);
+                                                    _arsipkanTransaksi(data);
+                                                },
+                                            ),
+                                        ],
                                     ],
                                 ],
                             ),
@@ -225,50 +505,155 @@ class _PembayaranPageState extends State<PembayaranPage> {
 
     @override
     Widget build(BuildContext context) {
-        final Query kasQuery = FirebaseDatabase.instance.ref()
-            .child('users_data/$_currentUid/laporan_kas');
+        final Query userSecureRef = FirebaseDatabase.instance.ref().child('users_data/$_currentUid');
 
         return Scaffold(
             backgroundColor: const Color(0xFFECEFF1),
             body: SafeArea(
                 child: StreamBuilder<DatabaseEvent>(
-                    stream: kasQuery.onValue,
+                    stream: userSecureRef.onValue,
                     builder: (context, snapshot) {
-                        List<Map<String, dynamic>> liveAllPembayaran = [];
-                        int countPending = 0;
-                        int countBerhasil = 0;
-                        int countDitolak = 0;
-
-                        if (snapshot.hasData && snapshot.data!.snapshot.value != null) {
-                            final Map<dynamic, dynamic> mapKas = snapshot.data!.snapshot.value as Map<dynamic, dynamic>;
-                            mapKas.forEach((key, val) {
-                                final item = val as Map<dynamic, dynamic>;
-                                // Hanya memuat transaksi masuk (pemasukan sewa)
-                                if (item['type'] == 'pemasukan') {
-                                    final String statusRaw = item['status'] ?? 'Pending';
-                                    if (statusRaw == 'Pending') countPending++;
-                                    if (statusRaw == 'Berhasil') countBerhasil++;
-                                    if (statusRaw == 'Ditolak') countDitolak++;
-
-                                    liveAllPembayaran.add({
-                                        'payment_id': item['payment_id']?.toString() ?? key.toString(),
-                                        'penyewa': item['tenant_name']?.toString() ?? 'Seseorang',
-                                        'kamar': 'Kamar ' + (item['room_name']?.toString() ?? '-'),
-                                        'nominal': 'Rp ' + (item['amount'] ?? 0).toString(),
-                                        'nominal_raw': item['amount'] ?? 0,
-                                        'tanggal': item['transaction_date']?.toString() ?? '-',
-                                        'status': statusRaw,
-                                        'metode': item['payment_method']?.toString() ?? 'Tunai',
-                                        'referensi': item['payment_id']?.toString().substring(0, 8).toUpperCase() ?? '-',
-                                        'proof_url': item['proof_url'] ?? '',
-                                    });
-                                }
-                            });
-                            // Urutkan transaksi kas dari yang paling baru masuk
-                            liveAllPembayaran.sort((a, b) => b['tanggal'].compareTo(a['tanggal']));
+                        if (snapshot.hasError) {
+                            return Center(child: Text("Sistem Error: ${snapshot.error}", style: const TextStyle(color: Colors.red)));
                         }
 
-                        final filteredList = _parseAndFilterData(liveAllPembayaran);
+                        // KOREKSI 3: Hilangkan Loading Screen Putih yang Mengganggu Saat Mengetik/Filter
+                        if (snapshot.connectionState == ConnectionState.waiting && _cachedLiveAllPembayaran.isEmpty) {
+                            return const Center(child: CircularProgressIndicator());
+                        }
+
+                        if (snapshot.hasData && snapshot.data!.snapshot.value != null) {
+                            try {
+                                final Map<dynamic, dynamic> userData = snapshot.data!.snapshot.value as Map<dynamic, dynamic>;
+
+                                String propertyId = '';
+                                if (userData['profile'] != null && (userData['profile'] as Map)['public_code'] != null) {
+                                    propertyId = (userData['profile'] as Map)['public_code'].toString();
+                                }
+
+                                if (propertyId.isNotEmpty) {
+                                    _fetchPublicPayments(propertyId);
+                                }
+
+                                List<Map<String, dynamic>> tempLiveAllPembayaran = [];
+                                int tempCountPending = 0;
+                                int tempCountBerhasil = 0;
+                                int tempCountDitolak = 0;
+
+                                // 1. ANTREAN DATA: public_data -> incoming_payments
+                                if (_publicIncomingPayments.isNotEmpty) {
+                                    _publicIncomingPayments.forEach((key, val) {
+                                        final Map<dynamic, dynamic> v = val as Map<dynamic, dynamic>; 
+                                        final String cleanAmtStr = (v['amount'] ?? '0').toString().replaceAll(RegExp(r'[^\d]'), '');
+                                        final int amt = int.tryParse(cleanAmtStr) ?? 0;
+                                        final String roomId = v['room_id']?.toString() ?? '';
+                                        final String period = v['payment_period']?.toString() ?? 'Bulan Ini';
+
+                                        tempCountPending++;
+
+                                        String namaKamar = 'Kamar';
+                                        String namaPenyewa = v['tenant_name']?.toString() ?? 'Penyewa Web';
+                                        if (userData['rooms'] != null && userData['rooms'][roomId] != null) {
+                                            final Map<dynamic, dynamic> rData = userData['rooms'][roomId] as Map<dynamic, dynamic>;
+                                            namaKamar = 'Kamar ${rData['room_name'] ?? ''}';
+                                            if (namaPenyewa == 'Penyewa Web') {
+                                                namaPenyewa = rData['tenant_name']?.toString() ?? 'Penyewa Web';
+                                            }
+                                        }
+
+                                        tempLiveAllPembayaran.add({
+                                            'payment_id': key.toString(),
+                                            'penyewa': namaPenyewa,
+                                            'kamar': namaKamar,
+                                            'nominal': _formatRupiah(amt),
+                                            'nominal_raw': amt,
+                                            'tanggal': period,
+                                            'status': 'Web Publik',
+                                            'metode': v['payment_method']?.toString() ?? 'Gateway',
+                                            'referensi': key.toString().substring(0, 8).toUpperCase(),
+                                            'proof_url': v['proof_url'] ?? '',
+                                            'room_id_raw': roomId,
+                                            'tenant_id': v['tenant_id']?.toString() ?? '',
+                                            'is_from_public': true,
+                                            'property_id_raw': propertyId,
+                                            'timestamp': int.tryParse(v['timestamp']?.toString() ?? '0') ?? 0,
+                                        });
+                                    });
+                                }
+
+                                // KOREKSI 1: HAPUS TOTAL DATA DAN PERHITUNGAN DARI NODE LAPORAN_KAS
+
+                                // 2. DATA RESMI ASLI UTAMA: users_data -> payments
+                                if (userData['payments'] != null) {
+                                    final Map<dynamic, dynamic> payments = userData['payments'] as Map<dynamic, dynamic>;
+                                    payments.forEach((key, val) {
+                                        final Map<dynamic, dynamic> v = val as Map<dynamic, dynamic>; 
+                                        if (v['is_archived'] == true) return;
+                                        final String cleanAmtStr = (v['amount'] ?? '0').toString().replaceAll(RegExp(r'[^\d]'), '');
+                                        final int amt = int.tryParse(cleanAmtStr) ?? 0;
+                                        final String status = v['status']?.toString() ?? '';
+                                        final String roomId = v['room_id']?.toString() ?? '';
+                                        final String period = v['payment_period']?.toString() ?? 'Bulan Ini';
+
+                                        String statusVisual = 'Berhasil';
+                                        if (status == 'cancelled' || status == 'rejected') {
+                                            statusVisual = 'Ditolak';
+                                            tempCountDitolak++;
+                                        } else if (status == 'pending') {
+                                            statusVisual = 'Pending';
+                                            tempCountPending++;
+                                        } else {
+                                            tempCountBerhasil++;
+                                        }
+
+                                        String namaKamar = 'Kamar';
+                                        if (v['room_name'] != null && v['room_name'].toString().isNotEmpty) {
+                                            namaKamar = 'Kamar ${v['room_name']}';
+                                        } else if (userData['rooms'] != null && userData['rooms'][roomId] != null) {
+                                            final Map<dynamic, dynamic> rData = userData['rooms'][roomId] as Map<dynamic, dynamic>;
+                                            namaKamar = 'Kamar ${rData['room_name'] ?? ''}';
+                                        } else {
+                                            namaKamar = 'Kamar $roomId';
+                                        }
+
+                                        String namaPenyewa = v['tenant_name']?.toString() ?? v['penyewa']?.toString() ?? 'Penyewa Kos';
+                                        if (namaPenyewa == 'Penyewa Kos' && userData['rooms'] != null && userData['rooms'][roomId] != null) {
+                                            final Map<dynamic, dynamic> rData = userData['rooms'][roomId] as Map<dynamic, dynamic>;
+                                            namaPenyewa = rData['tenant_name']?.toString() ?? 'Penyewa Kos';
+                                        }
+
+                                        tempLiveAllPembayaran.add({
+                                            'payment_id': key.toString(),
+                                            'penyewa': namaPenyewa,
+                                            'kamar': namaKamar,
+                                            'nominal': _formatRupiah(amt),
+                                            'nominal_raw': amt,
+                                            'tanggal': period,
+                                            'status': statusVisual,
+                                            'metode': v['payment_method']?.toString() ?? 'Tunai',
+                                            'referensi': key.toString().substring(0, 8).toUpperCase(),
+                                            'proof_url': v['proof_url'] ?? '',
+                                            'room_id_raw': roomId,
+                                            'is_from_public': false,
+                                            'timestamp': int.tryParse(v['verified_at']?.toString() ?? v['timestamp']?.toString() ?? '0') ?? 0,
+                                        });
+                                    });
+                                }
+                                
+                                tempLiveAllPembayaran.sort((a, b) => b['timestamp'].compareTo(a['timestamp']));
+
+                                // Perbarui Cache memori penampung lokal secara halus
+                                _cachedLiveAllPembayaran = tempLiveAllPembayaran;
+                                _cachedCountPending = tempCountPending;
+                                _cachedCountBerhasil = tempCountBerhasil;
+                                _cachedCountDitolak = tempCountDitolak;
+
+                            } catch (e) {
+                                // Fallback aman jika parsing bermasalah agar layar tidak blank merah
+                            }
+                        }
+
+                        final filteredList = _parseAndFilterData(_cachedLiveAllPembayaran);
 
                         return CustomScrollView(
                             physics: const BouncingScrollPhysics(),
@@ -279,9 +664,9 @@ class _PembayaranPageState extends State<PembayaranPage> {
                                     child: Padding(
                                         padding: const EdgeInsets.fromLTRB(20.0, 16.0, 20.0, 4.0),
                                         child: _buildKuantitasOverviewCard(
-                                            pending: '$countPending Kamar',
-                                            berhasil: '$countBerhasil Kamar',
-                                            ditolak: '$countDitolak Kamar',
+                                            pending: '$_cachedCountPending',
+                                            berhasil: '$_cachedCountBerhasil',
+                                            ditolak: '$_cachedCountDitolak',
                                         ),
                                     ),
                                 ),
@@ -380,7 +765,8 @@ class _PembayaranPageState extends State<PembayaranPage> {
                 ],
                 IconButton(
                     icon: Icon(Icons.refresh_rounded, color: _textSlateMuted, size: 22),
-                    onPressed: () => setState(() {}),
+                    // KOREKSI 4: Tambahkan Toast Informasi Jaringan Saat Tombol Refresh Ditekan
+                    onPressed: _manualRefreshData,
                 ),
             ],
             bottom: const PreferredSize(
@@ -401,9 +787,10 @@ class _PembayaranPageState extends State<PembayaranPage> {
             ),
             child: Row(
                 children: [
-                    _buildStatItem('Pending', pending, _statusPending),
+                    // KOREKSI 5: Ganti Nama Identifikasi Label Menjadi Antrean v1.2
+                    _buildStatItem('Antrean v1.2', pending, _statusPending),
                     _buildStatDivider(),
-                    _buildStatItem('Berhasil', berhasil, _statusBerhasil),
+                    _buildStatItem('Diterima', berhasil, _statusBerhasil),
                     _buildStatDivider(),
                     _buildStatItem('Ditolak', ditolak, _statusDitolak),
                 ],
@@ -415,7 +802,8 @@ class _PembayaranPageState extends State<PembayaranPage> {
         return Expanded(
             child: Column(
                 children: [
-                    Text(value, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w500, color: color)),
+                    // KOREKSI 2: Ukuran Angka Statistik Naik 2 Nilai Menjadi fontSize: 20
+                    Text(value, style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: color)),
                     const SizedBox(height: 4),
                     Text(label, textAlign: TextAlign.center, style: TextStyle(fontSize: 13, color: _textSlateMuted, fontWeight: FontWeight.w400)),
                 ],
@@ -439,22 +827,26 @@ class _PembayaranPageState extends State<PembayaranPage> {
                     final isActive = _selectedFilter == filter;
                     return Padding(
                         padding: const EdgeInsets.only(right: 10),
-                        child: InkWell(
-                            onTap: () => setState(() => _selectedFilter = filter),
+                        child: Material(
+                            color: isActive ? _tealPrimary : Colors.white,
                             borderRadius: BorderRadius.circular(12),
-                            child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
-                                decoration: BoxDecoration(
-                                    color: isActive ? _tealPrimary : Colors.white,
-                                    borderRadius: BorderRadius.circular(12),
-                                    border: Border.all(color: isActive ? _tealPrimary : _borderSlateLight, width: 1.2),
-                                ),
-                                child: Text(
-                                    filter,
-                                    style: TextStyle(
-                                        fontSize: 14,
-                                        fontWeight: isActive ? FontWeight.bold : FontWeight.w400,
-                                        color: isActive ? Colors.white : const Color(0xFF475569),
+                            child: InkWell(
+                                onTap: () => setState(() => _selectedFilter = filter),
+                                borderRadius: BorderRadius.circular(12),
+                                child: Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 18),
+                                    alignment: Alignment.center, 
+                                    decoration: BoxDecoration(
+                                        borderRadius: BorderRadius.circular(12),
+                                        border: Border.all(color: isActive ? _tealPrimary : _borderSlateLight, width: 1.2),
+                                    ),
+                                    child: Text(
+                                        filter,
+                                        style: TextStyle(
+                                            fontSize: 14,
+                                            fontWeight: isActive ? FontWeight.bold : FontWeight.w400,
+                                            color: isActive ? Colors.white : const Color(0xFF475569),
+                                        ),
                                     ),
                                 ),
                             ),
@@ -466,77 +858,94 @@ class _PembayaranPageState extends State<PembayaranPage> {
     }
 
     Widget _buildPembayaranCard(Map<String, dynamic> item) {
+        final String statusText = item['status'] ?? 'Pending';
         Color statusColor = _statusPending;
-        if (item['status'] == 'Berhasil') statusColor = _statusBerhasil;
-        if (item['status'] == 'Ditolak') statusColor = _statusDitolak;
+        if (statusText == 'Berhasil') statusColor = _statusBerhasil;
+        if (statusText == 'Ditolak') statusColor = _statusDitolak;
 
         return Container(
             margin: const EdgeInsets.only(bottom: 14),
-            padding: const EdgeInsets.all(24.0),
-            decoration: BoxDecoration(
+            child: Material(
                 color: Colors.white,
                 borderRadius: BorderRadius.circular(24),
-                border: Border.all(color: _borderSlateLight, width: 1.2),
-            ),
-            child: Row(
-                children: [
-                    Expanded(
-                        child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                    onTap: () => _showDetailBottomSheet(item),
+                    child: Container(
+                        padding: const EdgeInsets.all(24.0),
+                        decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(24),
+                            border: Border.all(color: _borderSlateLight, width: 1.2),
+                        ),
+                        child: Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            crossAxisAlignment: CrossAxisAlignment.center,
                             children: [
-                                Row(
-                                    children: [
-                                        Expanded(
-                                            child: Text(
-                                                item['penyewa'],
-                                                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w400, color: _textSlatePrimary, letterSpacing: -0.1),
+                                Expanded(
+                                    child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                            Row(
+                                                children: [
+                                                    Expanded(
+                                                        child: Text(
+                                                            item['penyewa'],
+                                                            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w400, color: _textSlatePrimary, letterSpacing: -0.1),
+                                                            maxLines: 1,
+                                                            overflow: TextOverflow.ellipsis,
+                                                        ),
+                                                    ),
+                                                    const SizedBox(width: 8),
+                                                    Container(
+                                                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                                        decoration: BoxDecoration(
+                                                            color: statusColor.withOpacity(0.1),
+                                                            borderRadius: BorderRadius.circular(8),
+                                                        ),
+                                                        child: Text(
+                                                            statusText.toUpperCase(),
+                                                            style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: statusColor),
+                                                        ),
+                                                    ),
+                                                ],
+                                            ),
+                                            const SizedBox(height: 8),
+                                            Text(
+                                                item['kamar'],
+                                                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w400, color: _textSlateMuted),
                                                 maxLines: 1,
                                                 overflow: TextOverflow.ellipsis,
                                             ),
-                                        ),
-                                        const SizedBox(width: 8),
-                                        Container(
-                                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                                            decoration: BoxDecoration(
-                                                color: statusColor.withOpacity(0.1),
-                                                borderRadius: BorderRadius.circular(8),
-                                            ),
-                                            child: Text(
-                                                item['status'].toString().toUpperCase(),
-                                                style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: statusColor),
-                                            ),
-                                        ),
-                                    ],
+                                        ],
+                                    ),
                                 ),
-                                const SizedBox(height: 8),
-                                Text(
-                                    item['kamar'],
-                                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w400, color: _textSlateMuted),
+                                const SizedBox(width: 16),
+                                Flexible(
+                                    child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.end,
+                                        children: [
+                                            Text(
+                                                item['nominal'],
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w500, color: _textSlatePrimary),
+                                            ),
+                                            const SizedBox(height: 6),
+                                            Text(
+                                                item['tanggal'],
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(fontSize: 13, color: _textSlateMuted, fontWeight: FontWeight.w400),
+                                            ),
+                                        ],
+                                    ),
                                 ),
+                                const SizedBox(width: 4),
+                                Icon(Icons.arrow_forward_ios_rounded, size: 12, color: const Color(0xFF94A3B8)),
                             ],
                         ),
                     ),
-                    const SizedBox(width: 16),
-                    Column(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [
-                            Text(
-                                item['nominal'],
-                                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w500, color: _textSlatePrimary),
-                            ),
-                            const SizedBox(height: 6),
-                            Text(
-                                item['tanggal'],
-                                style: TextStyle(fontSize: 13, color: _textSlateMuted, fontWeight: FontWeight.w400),
-                            ),
-                        ],
-                    ),
-                    const SizedBox(width: 4),
-                    IconButton(
-                        icon: const Icon(Icons.arrow_forward_ios_rounded, size: 14, color: Color(0xFF94A3B8)),
-                        onPressed: () => _showDetailBottomSheet(item),
-                    ),
-                ],
+                ),
             ),
         );
     }
@@ -619,7 +1028,12 @@ class _PembayaranPageState extends State<PembayaranPage> {
     Widget _buildFAB() {
         return FloatingActionButton(
             onPressed: () {
-                _showSnackBar("Gunakan tombol 'Catat Pembayaran Kas' di Detail Kamar untuk mencatat setoran.", _tealPrimary);
+                Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                        builder: (context) => const CatatPembayaranPage(kamar: {}),
+                    ),
+                );
             },
             backgroundColor: _tealPrimary,
             elevation: 2,

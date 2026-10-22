@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_database/firebase_database.dart';
 
 enum PengeluaranMode { add, view, edit }
 
@@ -48,6 +50,7 @@ class _DetailPengeluaranPageState extends State<DetailPengeluaranPage> {
     ];
 
     bool get _isReadOnly => _currentMode == PengeluaranMode.view;
+    final String _currentUid = FirebaseAuth.instance.currentUser?.uid ?? '';
 
     @override
     void initState() {
@@ -58,8 +61,12 @@ class _DetailPengeluaranPageState extends State<DetailPengeluaranPage> {
 
     void _populateData() {
         if (widget.pengeluaran != null) {
-            _namaController.text = widget.pengeluaran!['nama'] ?? '';
-            _nominalController.text = widget.pengeluaran!['nominal'] ?? '';
+            // Petakan key dari daftar_pengeluaran_page (keperluan & nominal_raw) ke form pengeluaran asli
+            _namaController.text = widget.pengeluaran!['keperluan'] ?? widget.pengeluaran!['nama'] ?? '';
+            
+            final dynamic rawNominal = widget.pengeluaran!['nominal'] ?? widget.pengeluaran!['amount'] ?? '';
+            _nominalController.text = rawNominal.toString();
+            
             _tanggalController.text = widget.pengeluaran!['tanggal'] ?? '';
             _tokoController.text = widget.pengeluaran!['toko'] ?? '';
             _notaController.text = widget.pengeluaran!['nomor_nota'] ?? '';
@@ -143,7 +150,7 @@ class _DetailPengeluaranPageState extends State<DetailPengeluaranPage> {
         );
     }
 
-    void _handlePrimaryButtonAction() {
+    void _handlePrimaryButtonAction() async {
         if (_isReadOnly) {
             setState(() {
                 _currentMode = PengeluaranMode.edit;
@@ -151,18 +158,58 @@ class _DetailPengeluaranPageState extends State<DetailPengeluaranPage> {
         } else {
             if (_formKey.currentState!.validate()) {
                 final String kategoriFinal = _isKategoriLainnyaSelected ? _kategoriBaruController.text.trim() : _selectedKategori!;
+                final int nominalRaw = int.tryParse(_nominalController.text.replaceAll('.', '')) ?? 0;
 
-                final String pesanSukses = _currentMode == PengeluaranMode.add
-                        ? 'Data pengeluaran berhasil ditambahkan'
-                        : 'Perubahan data pengeluaran disimpan';
+                final DatabaseReference dbRef = FirebaseDatabase.instance.ref();
+                
+                final Map<String, dynamic> payload = {
+                    'title': _namaController.text.trim(),
+                    'amount': nominalRaw,
+                    'date': _tanggalController.text.trim(),
+                    'category': _selectedKategori,
+                    'kategori_kustom': _isKategoriLainnyaSelected ? _kategoriBaruController.text.trim() : '',
+                    'toko': _tokoController.text.trim(),
+                    'nomor_nota': _notaController.text.trim(),
+                    'catatan': _catatanController.text.trim(),
+                    'has_nota': _hasReceiptPhoto,
+                    'updated_at': ServerValue.timestamp,
+                };
 
-                ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                        content: Text('$pesanSukses ($kategoriFinal)'),
-                        backgroundColor: _tealPrimary,
-                    ),
-                );
-                Navigator.pop(context);
+                try {
+                    if (_currentMode == PengeluaranMode.add) {
+                        final String? newKey = dbRef.child('users_data/$_currentUid/expenses').push().key;
+                        if (newKey != null) {
+                            payload['timestamp'] = ServerValue.timestamp;
+                            payload['is_hidden'] = false;
+                            await dbRef.child('users_data/$_currentUid/expenses/$newKey').set(payload);
+                        }
+                    } else {
+                        final String? expenseId = widget.pengeluaran?['id'];
+                        if (expenseId != null) {
+                            await dbRef.child('users_data/$_currentUid/expenses/$expenseId').update(payload);
+                        }
+                    }
+
+                    final String pesanSukses = _currentMode == PengeluaranMode.add
+                            ? 'Data pengeluaran berhasil ditambahkan'
+                            : 'Perubahan data pengeluaran disimpan';
+
+                    if (mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                                content: Text('$pesanSukses ($kategoriFinal)'),
+                                backgroundColor: _tealPrimary,
+                            ),
+                        );
+                        Navigator.pop(context);
+                    }
+                } catch (e) {
+                    if (mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text("❌ Gagal menyimpan data riil: $e"), backgroundColor: _errorColor),
+                        );
+                    }
+                }
             }
         }
     }

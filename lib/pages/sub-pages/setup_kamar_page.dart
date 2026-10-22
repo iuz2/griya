@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_database/firebase_database.dart';
+import '../../widgets/confirm_dialog.dart';
 
 class SetupKamarPage extends StatefulWidget {
     const SetupKamarPage({Key? key}) : super(key: key);
@@ -112,14 +113,24 @@ class _SetupKamarPageState extends State<SetupKamarPage> with SingleTickerProvid
                 final String hargaClean = _hargaController.text.replaceAll('.', '');
                 final int? hargaSewa = int.tryParse(hargaClean);
                 final String tipeKamar = _tipeKamarController.text.trim().isEmpty ? 'Standard' : _tipeKamarController.text.trim();
+if (namaKamar.isEmpty || hargaSewa == null || hargaSewa <= 0) {
+    _showSnackBar("Nama kamar dan harga wajib diisi secara valid!", _errorColor);
+    setState(() => _isLoading = false);
+    return;
+}
 
-                if (namaKamar.isEmpty || hargaSewa == null || hargaSewa <= 0) {
-                    _showSnackBar("Nama kamar dan harga wajib diisi secara valid!", _errorColor);
-                    setState(() => _isLoading = false);
-                    return;
-                }
+final confirmed = await showConfirmDialog(
+    context,
+    title: 'Simpan Kamar Baru?',
+    message: 'Kamar "$namaKamar" akan ditambahkan ke daftar unit dengan harga Rp ${_hargaController.text}.',
+    confirmLabel: 'Simpan',
+);
+if (!confirmed) {
+    setState(() => _isLoading = false);
+    return;
+}
 
-                // Ambil ID acak push dari nodepath Firebase murni
+// Ambil ID acak push dari nodepath Firebase murni
                 final DatabaseReference newRoomPushRef = rootRoomsRef.push();
                 final String? generatedRoomId = newRoomPushRef.key;
 
@@ -141,14 +152,24 @@ class _SetupKamarPageState extends State<SetupKamarPage> with SingleTickerProvid
                 final String hargaDefaultClean = _hargaDefaultController.text.replaceAll('.', '');
                 final int? hargaDefault = int.tryParse(hargaDefaultClean);
                 final String tipeDefault = _tipeDefaultController.text.trim().isEmpty ? 'Standard' : _tipeDefaultController.text.trim();
+if (_generatedMassalList.isEmpty || hargaDefault == null || hargaDefault <= 0) {
+    _showSnackBar("Skema penomoran dan harga default wajib dilengkapi!", _errorColor);
+    setState(() => _isLoading = false);
+    return;
+}
 
-                if (_generatedMassalList.isEmpty || hargaDefault == null || hargaDefault <= 0) {
-                    _showSnackBar("Skema penomoran dan harga default wajib dilengkapi!", _errorColor);
-                    setState(() => _isLoading = false);
-                    return;
-                }
+final confirmed = await showConfirmDialog(
+    context,
+    title: 'Generate ${_generatedMassalList.length} Unit Kamar?',
+    message: 'Sebanyak ${_generatedMassalList.length} unit kamar akan dibuat sekaligus. Pastikan skema penomoran dan harga sudah benar.',
+    confirmLabel: 'Generate',
+);
+if (!confirmed) {
+    setState(() => _isLoading = false);
+    return;
+}
 
-                final Map<String, dynamic> massalUpdatePayload = {};
+final Map<String, dynamic> massalUpdatePayload = {};
 
                 for (String namaKamarMassal in _generatedMassalList) {
                     final DatabaseReference tempPush = rootRoomsRef.push();

@@ -6,7 +6,7 @@ plugins {
 android {
     namespace = "com.example.griya"
     
-    compileSdk = flutter.compileSdkVersion
+    compileSdk = 34
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
@@ -40,21 +40,13 @@ flutter {
 }
 
 // =================================================================
-// KUNCI MUTLAK: Pencegat aktif agar Gradle tidak bisa mencuri versi baru
+// REVISI MUTLAK: Blok `configurations.all` (Pencegat AndroidX) 
+// DIHAPUS TOTAL agar Flutter Engine bisa memanggil API Keyboard modern
 // =================================================================
 configurations.all {
-    resolutionStrategy.eachDependency {
-        if (requested.group == "androidx.activity") {
-            useVersion("1.8.0")
-        }
-        if (requested.group == "androidx.core") {
-            useVersion("1.12.0")
-        }
-        if (requested.group == "androidx.navigationevent") {
-            useVersion("1.0.0")
-        }
-        if (requested.group == "androidx.compose.runtime") {
-            useVersion("1.5.0")
-        }
+    resolutionStrategy {
+        force("androidx.core:core:1.13.1")
+        force("androidx.core:core-ktx:1.13.1")
+        force("androidx.browser:browser:1.8.0")
     }
 }
