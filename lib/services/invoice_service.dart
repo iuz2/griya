@@ -263,19 +263,21 @@ String phoneForRoom(String roomId) {
                 paidPeriodsByRoom.putIfAbsent(roomId, () => {}).add(pk);
             }
         }
+final Map<String, dynamic> batch = {};
+for (final inv in _current) {
+    if (inv.invoiceId.isEmpty || inv.roomId.isEmpty || inv.period.isEmpty) continue;
 
-        final Map<String, dynamic> batch = {};
-        for (final inv in _current) {
-            if (inv.invoiceId.isEmpty || inv.roomId.isEmpty || inv.period.isEmpty) continue;
-            if (inv.status != 'paid') continue;
+    final paidPeriods = paidPeriodsByRoom[inv.roomId] ?? const <String>{};
+    final bool shouldBePaid = paidPeriods.contains(inv.period);
+    final bool currentlyPaid = inv.status == 'paid';
 
-            final paidPeriods = paidPeriodsByRoom[inv.roomId] ?? const <String>{};
-            if (!paidPeriods.contains(inv.period)) {
-                batch['users_data/$uid/invoices/${inv.invoiceId}/status'] = 'unpaid';
-                batch['users_data/$uid/invoices/${inv.invoiceId}/reconciled_at'] =
-                    ServerValue.timestamp;
-            }
-        }
+    if (shouldBePaid != currentlyPaid) {
+        batch['users_data/$uid/invoices/${inv.invoiceId}/status'] =
+            shouldBePaid ? 'paid' : 'unpaid';
+        batch['users_data/$uid/invoices/${inv.invoiceId}/reconciled_at'] =
+            ServerValue.timestamp;
+    }
+}
 
         if (batch.isEmpty) return;
         _isGenerating = true;

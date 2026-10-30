@@ -43,15 +43,22 @@ class InvoiceService {
         _listenInvoices();
         _listenRooms();
     }
+Future<void> markAsSent(String invoiceId) async {
+    if (invoiceId.isEmpty) return;
+    try {
+        await _root
+            .child('users_data/$uid/invoices/$invoiceId')
+            .update({'status_kirim': 'Sudah dikirim'});
+    } catch (_) {}
+}
 
-    Future<void> markAsSent(String invoiceId) async {
-        if (invoiceId.isEmpty) return;
-        try {
-            await _root
-                .child('users_data/$uid/invoices/$invoiceId')
-                .update({'status_kirim': 'Sudah dikirim'});
-        } catch (_) {}
-    }
+/// Nomor WhatsApp penyewa untuk kamar tertentu. Return '-' kalau kosong.
+String phoneForRoom(String roomId) {
+    final raw = _lastRoomsRaw[roomId];
+    if (raw is! Map) return '-';
+    final phone = raw['tenant_phone']?.toString() ?? '';
+    return phone.isEmpty ? '-' : phone;
+}
 
     void dispose() {
         _paymentsSub?.cancel();
