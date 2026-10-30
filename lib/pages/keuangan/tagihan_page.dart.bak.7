@@ -366,7 +366,9 @@ if (launched && (data['invoice_id']?.toString().isNotEmpty ?? false)) {
     }
 
     void _showDetailBottomSheet(Map<String, dynamic> data) {
-        Color badgeColor = data['status'] == 'Terlambat' ? _statusTerlambat : _statusMenunggu;
+        Color badgeColor = _statusMenunggu;
+        if (data['status'] == 'Terlambat') badgeColor = _statusTerlambat;
+        if (data['status'] == 'Lunas') badgeColor = _statusTerkirim;
         bool isSent = data['status_kirim'] == 'Sudah dikirim';
 
         showModalBottomSheet(
@@ -374,14 +376,14 @@ if (launched && (data['invoice_id']?.toString().isNotEmpty ?? false)) {
             backgroundColor: Colors.white,
             isScrollControlled: true,
             shape: const RoundedRectangleBorder(
-                borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+                borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
             ),
             builder: (context) {
                 return SafeArea(
                     child: Padding(
                         padding: EdgeInsets.only(
-                            left: 24, right: 24, top: 24, 
-                            bottom: MediaQuery.of(context).viewInsets.bottom + 24
+                            left: 20, right: 20, top: 20, 
+                            bottom: MediaQuery.of(context).viewInsets.bottom + 20
                         ),
                         child: SingleChildScrollView(
                             physics: const BouncingScrollPhysics(),
@@ -397,28 +399,21 @@ if (launched && (data['invoice_id']?.toString().isNotEmpty ?? false)) {
                                                     crossAxisAlignment: CrossAxisAlignment.start,
                                                     children: [
                                                         Text(
-                                                            data['penyewa'],
-                                                            style: TextStyle(fontSize: 20, fontWeight: FontWeight.w400, color: _textSlatePrimary, letterSpacing: -0.5),
+                                                            data['penyewa'] ?? '-',
+                                                            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: Color(0xFF111827)),
                                                         ),
-                                                        const SizedBox(height: 6),
+                                                        const SizedBox(height: 3),
                                                         Text(
-                                                            data['kamar'],
-                                                            style: TextStyle(fontSize: 15, fontWeight: FontWeight.w400, color: _textSlateMuted),
+                                                            '${data['kamar']} · ${data['tanggal_tagihan']}',
+                                                            style: const TextStyle(fontSize: 13, color: Color(0xFF6B7280)),
                                                         ),
                                                     ],
                                                 ),
                                             ),
                                             const SizedBox(width: 12),
-                                            Container(
-                                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                                                decoration: BoxDecoration(
-                                                    color: badgeColor.withOpacity(0.1),
-                                                    borderRadius: BorderRadius.circular(8),
-                                                ),
-                                                child: Text(
-                                                    data['status'],
-                                                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: badgeColor),
-                                                ),
+                                            Text(
+                                                (data['status'] ?? '').toString().toUpperCase(),
+                                                style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: badgeColor, letterSpacing: 0.5),
                                             ),
                                         ],
                                     ),

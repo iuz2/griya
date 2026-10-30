@@ -366,7 +366,9 @@ if (launched && (data['invoice_id']?.toString().isNotEmpty ?? false)) {
     }
 
     void _showDetailBottomSheet(Map<String, dynamic> data) {
-        Color badgeColor = data['status'] == 'Terlambat' ? _statusTerlambat : _statusMenunggu;
+        Color badgeColor = _statusMenunggu;
+        if (data['status'] == 'Terlambat') badgeColor = _statusTerlambat;
+        if (data['status'] == 'Lunas') badgeColor = _statusTerkirim;
         bool isSent = data['status_kirim'] == 'Sudah dikirim';
 
         showModalBottomSheet(
@@ -374,14 +376,14 @@ if (launched && (data['invoice_id']?.toString().isNotEmpty ?? false)) {
             backgroundColor: Colors.white,
             isScrollControlled: true,
             shape: const RoundedRectangleBorder(
-                borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+                borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
             ),
             builder: (context) {
                 return SafeArea(
                     child: Padding(
                         padding: EdgeInsets.only(
-                            left: 24, right: 24, top: 24, 
-                            bottom: MediaQuery.of(context).viewInsets.bottom + 24
+                            left: 20, right: 20, top: 20, 
+                            bottom: MediaQuery.of(context).viewInsets.bottom + 20
                         ),
                         child: SingleChildScrollView(
                             physics: const BouncingScrollPhysics(),
@@ -486,7 +488,16 @@ if (launched && (data['invoice_id']?.toString().isNotEmpty ?? false)) {
                                             label: 'Kirim Teguran Keterlambatan',
                                             icon: Icons.warning_amber_rounded,
                                             color: _statusTerlambat,
-                                            onPressed: () {
+                                            onPressed: () async {
+                                                final confirmed = await showConfirmDialog(
+                                                    context,
+                                                    title: 'Kirim Teguran?',
+                                                    message: 'Pesan teguran untuk ${data['penyewa']} (${data['kamar']}) akan dibuka di WhatsApp.',
+                                                    confirmLabel: 'Kirim',
+                                                    tone: ConfirmTone.danger,
+                                                );
+                                                if (!confirmed) return;
+                                                if (!mounted) return;
                                                 Navigator.pop(context);
                                                 _eksekusiKirimNotifikasiWhatsApp(data, isTeguran: true);
                                             },

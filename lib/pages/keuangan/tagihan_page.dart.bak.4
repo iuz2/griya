@@ -419,42 +419,38 @@ if (launched && (data['invoice_id']?.toString().isNotEmpty ?? false)) {
                                     ),
                                     
                                     const SizedBox(height: 20),
-                                    
                                     Container(
                                         width: double.infinity,
-                                        padding: const EdgeInsets.all(24),
+                                        padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 16),
                                         decoration: BoxDecoration(
-                                            color: const Color(0xFFF1F5F9),
-                                            borderRadius: BorderRadius.circular(24),
-                                            border: Border.all(color: _borderSlateLight, width: 1.2),
+                                            color: const Color(0xFFF9FAFB),
+                                            borderRadius: BorderRadius.circular(8),
                                         ),
                                         child: Column(
-                                            crossAxisAlignment: CrossAxisAlignment.center,
+                                            crossAxisAlignment: CrossAxisAlignment.start,
                                             children: [
-                                                Text(
-                                                    'TOTAL NOMINAL INVOICE',
-                                                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w400, color: _textSlateMuted, letterSpacing: 0.5),
+                                                const Text(
+                                                    'Total Tagihan',
+                                                    style: TextStyle(fontSize: 12, color: Color(0xFF6B7280)),
                                                 ),
-                                                const SizedBox(height: 6),
+                                                const SizedBox(height: 4),
                                                 FittedBox(
                                                     fit: BoxFit.scaleDown,
+                                                    alignment: Alignment.centerLeft,
                                                     child: Text(
-                                                        data['nominal'],
-                                                        style: TextStyle(fontSize: 44, fontWeight: FontWeight.w500, color: _tealPrimary, letterSpacing: -1.0),
+                                                        data['nominal'] ?? 'Rp 0',
+                                                        style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w600, color: Color(0xFF111827)),
                                                     ),
                                                 ),
                                             ],
                                         ),
                                     ),
-                                    
-                                    const SizedBox(height: 24),
-                                    Text('Informasi Distribusi Riil', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w400, color: _textSlatePrimary)),
-                                    const SizedBox(height: 12),
-                                    _buildDetailItem('No. WhatsApp', data['telepon']),
-                                    _buildDetailItem('Status Pengiriman', data['status_kirim'], valueColor: isSent ? _statusTerkirim : _textSlateMuted),
-                                    _buildDetailItem('Periode Cetak', data['tanggal_tagihan']),
-                                    _buildDetailItem('Kondisi Kamar', data['umur_tagihan'], valueColor: badgeColor, isBold: true),
-                                    _buildDetailItem('Metode Pembayaran', 'Midtrans Gateway Terintegrasi'),
+                                    const SizedBox(height: 20),
+                                    const Text('Detail', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF374151), letterSpacing: 0.3)),
+                                    const SizedBox(height: 8),
+                                    _buildDetailItem('No. WhatsApp', data['telepon'] ?? '-'),
+                                    _buildDetailItem('Status Kirim', data['status_kirim'] ?? '-', valueColor: isSent ? _statusTerkirim : _textSlateMuted),
+                                    _buildDetailItem('Status Bayar', data['umur_tagihan'] ?? '-', valueColor: badgeColor, isBold: true),
                                     
                                     const SizedBox(height: 24),
                                     
@@ -956,24 +952,47 @@ Widget _buildTagihanCard(Map<String, dynamic> item) {
             ),
         );
     }
-
-    Widget _buildBottomSheetButton({required String label, required IconData icon, required Color color, required VoidCallback onPressed}) {
+Widget _buildBottomSheetButton({
+    required String label,
+    required IconData icon,
+    required VoidCallback onPressed,
+    Color? color,
+    bool outlined = false,
+    bool danger = false,
+}) {
+    final Color accent = danger ? _statusTerlambat : (color ?? _tealPrimary);
+    if (outlined) {
         return SizedBox(
             width: double.infinity,
-            child: ElevatedButton.icon(
+            child: OutlinedButton.icon(
                 onPressed: onPressed,
                 icon: Icon(icon, size: 18),
-                label: Text(label, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
-                style: ElevatedButton.styleFrom(
-                    backgroundColor: color,
-                    foregroundColor: Colors.white,
-                    elevation: 0,
-                    padding: const EdgeInsets.symmetric(vertical: 16),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                label: Text(label, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: accent)),
+                style: OutlinedButton.styleFrom(
+                    foregroundColor: accent,
+                    side: BorderSide(color: danger ? accent.withValues(alpha: 0.4) : const Color(0xFFE5E7EB)),
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                 ),
             ),
         );
     }
+    return SizedBox(
+        width: double.infinity,
+        child: ElevatedButton.icon(
+            onPressed: onPressed,
+            icon: Icon(icon, size: 18),
+            label: Text(label, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+            style: ElevatedButton.styleFrom(
+                backgroundColor: accent,
+                foregroundColor: Colors.white,
+                elevation: 0,
+                padding: const EdgeInsets.symmetric(vertical: 14),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+            ),
+        ),
+    );
+}
 
     Widget _buildEmptyState() {
         return Container(
