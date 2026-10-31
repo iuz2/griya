@@ -176,7 +176,7 @@ if (_incomingPayments.isNotEmpty) {
             'kamar': namaKamar,
             'nominal': _formatRupiah(amt),
             'tanggal': period,
-            'status': 'Web Publik',
+            'status': 'Bayar Online',
             'isPlus': false,
             'timestamp': int.tryParse(val['timestamp']?.toString() ?? '0') ?? 0,
         });
@@ -203,9 +203,8 @@ if (_incomingPayments.isNotEmpty) {
                                     if (userData['rooms'] != null && userData['rooms'][roomId] != null) {
                                         namaKamar = 'Kamar ${userData['rooms'][roomId]['room_name'] ?? ''}';
                                     }
-
-                                    String statusVisual = 'Dikonfirmasi';
-                                    if (status == 'cancelled' || status == 'rejected') statusVisual = 'Ditolak';
+String statusVisual = 'Lunas';
+if (status == 'cancelled' || status == 'rejected') statusVisual = 'Ditolak';
 
                                     rawTransactionList.add({
                                         'kamar': namaKamar,
@@ -476,7 +475,7 @@ final List<Map<String, dynamic>> filteredTransactions = rawTransactionList.where
                             final String statusText = tx['status']?.toString() ?? '';
                             
                             Color statusColor = const Color(0xFF64748B); 
-                            if (statusText == 'Dikonfirmasi') statusColor = const Color(0xFF0F766E); 
+                            if (statusText == 'Lunas') statusColor = const Color(0xFF0F766E);
                             if (statusText == 'Ditolak') statusColor = const Color(0xFFEF4444); 
 
                             return Row(

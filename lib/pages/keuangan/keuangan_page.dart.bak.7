@@ -176,7 +176,7 @@ if (_incomingPayments.isNotEmpty) {
             'kamar': namaKamar,
             'nominal': _formatRupiah(amt),
             'tanggal': period,
-            'status': 'Web Publik',
+            'status': 'Bayar Online',
             'isPlus': false,
             'timestamp': int.tryParse(val['timestamp']?.toString() ?? '0') ?? 0,
         });
@@ -291,19 +291,18 @@ final List<Map<String, dynamic>> filteredTransactions = rawTransactionList.where
             ),
         );
     }
-
-    Widget _buildCardWrapper({required Widget child}) {
-        return Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(24.0), 
-            decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(24.0), 
-                border: Border.all(color: const Color(0xFFCFD8DC), width: 1.2),
-            ),
-            child: child,
-        );
-    }
+Widget _buildCardWrapper({required Widget child}) {
+    return Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(20.0),
+        decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(12.0),
+            border: Border.all(color: const Color(0xFFE5E7EB)),
+        ),
+        child: child,
+    );
+}
 
     Widget _buildPeriodFilterRow() {
         return Row(
@@ -475,7 +474,7 @@ final List<Map<String, dynamic>> filteredTransactions = rawTransactionList.where
                             final String statusText = tx['status']?.toString() ?? '';
                             
                             Color statusColor = const Color(0xFF64748B); 
-                            if (statusText == 'Dikonfirmasi') statusColor = const Color(0xFF0F766E); 
+                            if (statusText == 'Lunas') statusColor = const Color(0xFF0F766E);
                             if (statusText == 'Ditolak') statusColor = const Color(0xFFEF4444); 
 
                             return Row(

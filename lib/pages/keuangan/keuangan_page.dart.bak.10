@@ -203,9 +203,8 @@ if (_incomingPayments.isNotEmpty) {
                                     if (userData['rooms'] != null && userData['rooms'][roomId] != null) {
                                         namaKamar = 'Kamar ${userData['rooms'][roomId]['room_name'] ?? ''}';
                                     }
-
-                                    String statusVisual = 'Dikonfirmasi';
-                                    if (status == 'cancelled' || status == 'rejected') statusVisual = 'Ditolak';
+String statusVisual = 'Lunas';
+if (status == 'cancelled' || status == 'rejected') statusVisual = 'Ditolak';
 
                                     rawTransactionList.add({
                                         'kamar': namaKamar,
@@ -360,7 +359,7 @@ final List<Map<String, dynamic>> filteredTransactions = rawTransactionList.where
                         Row(
                             children: const [
                                 Text('• ', style: TextStyle(color: Color(0xFFEF4444), fontSize: 16, fontWeight: FontWeight.bold)),
-                                Text("Tunggakan Sewa Kos", style: TextStyle(fontSize: 15, color: Color(0xFF64748B), fontWeight: FontWeight.w400)),
+                                Text("Sewa Belum Dibayar", style: TextStyle(fontSize: 15, color: Color(0xFF64748B), fontWeight: FontWeight.w400)),
                             ],
                         ),
                         Text("$overdue Unit", style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w500, color: Color(0xFF991B1B))),
@@ -384,21 +383,21 @@ final List<Map<String, dynamic>> filteredTransactions = rawTransactionList.where
         return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-                const Text('Menu Pengelolaan Kas', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w400, color: Color(0xFF0F172A))),
+                const Text('Menu Keuangan', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w400, color: Color(0xFF0F172A))),
                 const SizedBox(height: 12),
-                _buildMenuRowItem(Icons.receipt_long_rounded, 'Manajemen Data Tagihan', 'Kelola & distribusikan invoice', () {
+                _buildMenuRowItem(Icons.receipt_long_rounded, 'Tagihan Penyewa', 'Buat & kirim tagihan', () {
                     Navigator.push(context, MaterialPageRoute(builder: (context) => const TagihanPage()));
                 }),
-                _buildMenuRowItem(Icons.verified_rounded, 'Verifikasi Pembayaran', 'Konfirmasi setoran dana masuk', () {
+                _buildMenuRowItem(Icons.verified_rounded, 'Pembayaran', 'Cek uang masuk dari penyewa', () {
                     Navigator.push(context, MaterialPageRoute(builder: (context) => const PembayaranPage()));
                 }),
-                _buildMenuRowItem(Icons.qr_code_scanner_rounded, 'Link Pembayaran PRO', 'Tautan & QR Code portal publik', () {
+                _buildMenuRowItem(Icons.qr_code_scanner_rounded, 'Link Bayar Online', 'Link & QR untuk penyewa bayar', () {
                     Navigator.push(context, MaterialPageRoute(builder: (context) => const PengaturanLinkPage()));
                 }),
-                _buildMenuRowItem(Icons.shopping_bag_rounded, 'Biaya & Pengeluaran Operasional', 'Catat nota belanja rutin kos', () {
+                _buildMenuRowItem(Icons.shopping_bag_rounded, 'Pengeluaran', 'Belanja & biaya operasional', () {
                     Navigator.push(context, MaterialPageRoute(builder: (context) => const DaftarPengeluaranPage()));
                 }),
-                _buildMenuRowItem(Icons.analytics_rounded, 'Laporan & Analisis Kas', 'Grafik laba rugi bulanan', () {
+                _buildMenuRowItem(Icons.analytics_rounded, 'Laporan Keuangan', 'Lihat untung rugi per bulan', () {
                     Navigator.push(context, MaterialPageRoute(builder: (context) => const LaporanPage()));
                 }),
             ],
