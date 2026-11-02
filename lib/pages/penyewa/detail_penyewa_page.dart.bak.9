@@ -1,10 +1,12 @@
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_database/firebase_database.dart';
 import 'package:image_picker/image_picker.dart';
+import '../../services/cloudinary_service.dart';
 
 class DetailPenyewaPage extends StatefulWidget {
     final bool isEditMode;
@@ -48,8 +50,10 @@ class _DetailPenyewaPageState extends State<DetailPenyewaPage> {
     String? _selectedKamarId;
     String? _selectedKamarName;
     String? _selectedHubungan;
-    
     File? _imageFile;
+    Uint8List? _webImageBytes;
+    String _ktpUrl = '';
+    bool _isUploading = false;
     final ImagePicker _picker = ImagePicker();
 
     List<Map<String, dynamic>> _liveRoomsFromFirebase = [];

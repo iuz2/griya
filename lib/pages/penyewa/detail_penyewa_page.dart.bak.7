@@ -50,8 +50,10 @@ class _DetailPenyewaPageState extends State<DetailPenyewaPage> {
     String? _selectedKamarId;
     String? _selectedKamarName;
     String? _selectedHubungan;
-    
     File? _imageFile;
+    Uint8List? _webImageBytes;
+    String _ktpUrl = '';
+    bool _isUploading = false;
     final ImagePicker _picker = ImagePicker();
 
     List<Map<String, dynamic>> _liveRoomsFromFirebase = [];
@@ -83,10 +85,9 @@ class _DetailPenyewaPageState extends State<DetailPenyewaPage> {
             if (_daftarHubungan.contains(hubunganPj)) {
                 _selectedHubungan = hubunganPj;
             }
-            
-            final String? localPath = widget.penyewa!['foto_ktp_local'];
-            if (localPath != null && localPath.isNotEmpty) {
-                _imageFile = File(localPath);
+            final String? ktpUrl = widget.penyewa!['foto_ktp_url'];
+            if (ktpUrl != null && ktpUrl.startsWith('http')) {
+                _ktpUrl = ktpUrl;
             }
         }
     }
@@ -175,23 +176,48 @@ class _DetailPenyewaPageState extends State<DetailPenyewaPage> {
             },
         );
     }
+Future<void> _pickImage(ImageSource source) async {
+    if (_isUploading) return;
+    try {
+        final XFile? pickedFile = await _picker.pickImage(
+            source: source,
+            imageQuality: 70,
+            maxWidth: 1600,
+            maxHeight: 1600,
+        );
+        if (pickedFile == null) return;
 
-    Future<void> _pickImage(ImageSource source) async {
-        try {
-            final XFile? pickedFile = await _picker.pickImage(
-                source: source,
-                imageQuality: 70,
-            );
-            if (pickedFile != null) {
-                setState(() {
-                    _imageFile = File(pickedFile.path);
-                });
-                _showSnackBar('Foto dokumen identitas berhasil diperbarui', _tealPrimary);
-            }
-        } catch (e) {
-            _showSnackBar('Gagal mengambil gambar perangkat', _errorColor);
+        final Uint8List bytes = await pickedFile.readAsBytes();
+        if (!mounted) return;
+        setState(() {
+            _webImageBytes = bytes;
+            if (!kIsWeb) _imageFile = File(pickedFile.path);
+            _isUploading = true;
+        });
+
+        final url = await CloudinaryService.uploadImage(
+            bytes,
+            folder: 'griya/tenant_identities/$_currentUid',
+            publicId: 'KTP_${DateTime.now().millisecondsSinceEpoch}',
+        );
+
+        if (!mounted) return;
+        if (url == null) {
+            setState(() => _isUploading = false);
+            _showSnackBar('Gagal upload foto. Coba lagi.', _errorColor);
+            return;
         }
+        setState(() {
+            _ktpUrl = url;
+            _isUploading = false;
+        });
+        _showSnackBar('Foto KTP berhasil diunggah', _tealPrimary);
+    } catch (e) {
+        if (!mounted) return;
+        setState(() => _isUploading = false);
+        _showSnackBar('Gagal memproses foto', _errorColor);
     }
+}
 
     void _handlePrimaryButtonAction() async {
         if (_currentReadOnly) {

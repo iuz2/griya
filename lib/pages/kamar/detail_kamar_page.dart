@@ -137,16 +137,20 @@ class DetailKamarPage extends StatelessWidget {
 
                     final bool isTerisi = availability == 'occupied';
                     final bool isLunas = statusPembayaran.toLowerCase() == 'lunas';
-
-                    final Map<String, dynamic> dummyPenyewaData = {
-                        'room_id': roomId,
-                        'nama': namaPenghuni,
-                        'whatsapp': telepon != '-' ? telepon : '',
-                        'nama_pj': 'Keluarga $namaPenghuni',
-                        'whatsapp_pj': '',
-                        'kamar': 'Kamar $nomorKamar',
-                        'has_foto': true,
-                    };
+final Map<String, dynamic> dummyPenyewaData = {
+    'tenant_id': dbData['active_tenant_id']?.toString() ?? '',
+    'room_id': roomId,
+    'nama': namaPenghuni,
+    'whatsapp': telepon != '-' ? telepon : '',
+    'nama_pj': 'Keluarga $namaPenghuni',
+    'whatsapp_pj': '',
+    'kamar': 'Kamar $nomorKamar',
+    'tanggal_masuk': dbData['start_date']?.toString() ?? '',
+    'alamat_asal': alamat != '-' ? alamat : '',
+    'catatan_internal': dbData['notes']?.toString() ?? '',
+    'foto_ktp_url': dbData['foto_ktp_url']?.toString() ?? '',
+    'has_foto': true,
+};
 
                     return SingleChildScrollView(
                         physics: const AlwaysScrollableScrollPhysics(),

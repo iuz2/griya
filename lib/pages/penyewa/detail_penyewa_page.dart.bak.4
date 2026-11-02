@@ -139,10 +139,13 @@ class _DetailPenyewaPageState extends State<DetailPenyewaPage> {
         const bulan = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
         return bulan[month - 1];
     }
-
-    void _showImageSourceBottomSheet() {
-        if (_currentReadOnly) return;
-        showModalBottomSheet(
+void _showImageSourceBottomSheet() {
+    if (_currentReadOnly) return;
+    if (_isUploading) {
+        _showSnackBar('Tunggu upload selesai', _textSlateMuted);
+        return;
+    }
+    showModalBottomSheet(
             context: context,
             backgroundColor: Colors.white,
             shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
@@ -260,7 +263,7 @@ Future<void> _pickImage(ImageSource source) async {
                 'tenant_address': _alamatAsalController.text.trim().isEmpty ? '-' : _alamatAsalController.text.trim(),
                 'notes': _catatanController.text.trim(),
                 'hubungan_pj': _selectedHubungan,
-                'foto_ktp_local': _imageFile?.path ?? '',
+                'foto_ktp_url': _ktpUrl,
             },
             'users_data/$_currentUid/rooms/$_selectedKamarId/availability_status': 'occupied',
             'users_data/$_currentUid/rooms/$_selectedKamarId/tenant_name': _namaController.text.trim(),
@@ -546,9 +549,36 @@ Future<void> _pickImage(ImageSource source) async {
             ],
         );
     }
+bool get _hasKtpImage =>
+    _ktpUrl.isNotEmpty || _webImageBytes != null || _imageFile != null;
 
-    Widget _buildIdentitasUploadContent() {
-        if (_imageFile == null) {
+Widget _buildKtpPreview() {
+    if (_ktpUrl.isNotEmpty) {
+        return Image.network(
+            _ktpUrl,
+            fit: BoxFit.cover,
+            loadingBuilder: (context, child, progress) {
+                if (progress == null) return child;
+                return const Center(child: CircularProgressIndicator());
+            },
+            errorBuilder: (context, error, stack) {
+                return const Center(
+                    child: Icon(Icons.broken_image_outlined, size: 32, color: Color(0xFF94A3B8)),
+                );
+            },
+        );
+    }
+    if (_webImageBytes != null) {
+        return Image.memory(_webImageBytes!, fit: BoxFit.cover);
+    }
+    if (_imageFile != null) {
+        return Image.file(_imageFile!, fit: BoxFit.cover);
+    }
+    return const SizedBox.shrink();
+}
+
+Widget _buildIdentitasUploadContent() {
+    if (!_hasKtpImage) {
             return GestureDetector(
                 onTap: _showImageSourceBottomSheet,
                 child: Container(
