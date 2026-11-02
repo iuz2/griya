@@ -1,10 +1,12 @@
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_database/firebase_database.dart';
 import 'package:image_picker/image_picker.dart';
+import '../../services/cloudinary_service.dart';
 
 class DetailPenyewaPage extends StatefulWidget {
     final bool isEditMode;
@@ -48,8 +50,10 @@ class _DetailPenyewaPageState extends State<DetailPenyewaPage> {
     String? _selectedKamarId;
     String? _selectedKamarName;
     String? _selectedHubungan;
-    
     File? _imageFile;
+    Uint8List? _webImageBytes;
+    String _ktpUrl = '';
+    bool _isUploading = false;
     final ImagePicker _picker = ImagePicker();
 
     List<Map<String, dynamic>> _liveRoomsFromFirebase = [];
@@ -81,10 +85,9 @@ class _DetailPenyewaPageState extends State<DetailPenyewaPage> {
             if (_daftarHubungan.contains(hubunganPj)) {
                 _selectedHubungan = hubunganPj;
             }
-            
-            final String? localPath = widget.penyewa!['foto_ktp_local'];
-            if (localPath != null && localPath.isNotEmpty) {
-                _imageFile = File(localPath);
+            final String? ktpUrl = widget.penyewa!['foto_ktp_url'];
+            if (ktpUrl != null && ktpUrl.startsWith('http')) {
+                _ktpUrl = ktpUrl;
             }
         }
     }
@@ -136,10 +139,13 @@ class _DetailPenyewaPageState extends State<DetailPenyewaPage> {
         const bulan = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
         return bulan[month - 1];
     }
-
-    void _showImageSourceBottomSheet() {
-        if (_currentReadOnly) return;
-        showModalBottomSheet(
+void _showImageSourceBottomSheet() {
+    if (_currentReadOnly) return;
+    if (_isUploading) {
+        _showSnackBar('Tunggu upload selesai', _textSlateMuted);
+        return;
+    }
+    showModalBottomSheet(
             context: context,
             backgroundColor: Colors.white,
             shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
@@ -173,23 +179,48 @@ class _DetailPenyewaPageState extends State<DetailPenyewaPage> {
             },
         );
     }
+Future<void> _pickImage(ImageSource source) async {
+    if (_isUploading) return;
+    try {
+        final XFile? pickedFile = await _picker.pickImage(
+            source: source,
+            imageQuality: 70,
+            maxWidth: 1600,
+            maxHeight: 1600,
+        );
+        if (pickedFile == null) return;
 
-    Future<void> _pickImage(ImageSource source) async {
-        try {
-            final XFile? pickedFile = await _picker.pickImage(
-                source: source,
-                imageQuality: 70,
-            );
-            if (pickedFile != null) {
-                setState(() {
-                    _imageFile = File(pickedFile.path);
-                });
-                _showSnackBar('Foto dokumen identitas berhasil diperbarui', _tealPrimary);
-            }
-        } catch (e) {
-            _showSnackBar('Gagal mengambil gambar perangkat', _errorColor);
+        final Uint8List bytes = await pickedFile.readAsBytes();
+        if (!mounted) return;
+        setState(() {
+            _webImageBytes = bytes;
+            if (!kIsWeb) _imageFile = File(pickedFile.path);
+            _isUploading = true;
+        });
+
+        final url = await CloudinaryService.uploadImage(
+            bytes,
+            folder: 'griya/tenant_identities/$_currentUid',
+            publicId: 'KTP_${DateTime.now().millisecondsSinceEpoch}',
+        );
+
+        if (!mounted) return;
+        if (url == null) {
+            setState(() => _isUploading = false);
+            _showSnackBar('Gagal upload foto. Coba lagi.', _errorColor);
+            return;
         }
+        setState(() {
+            _ktpUrl = url;
+            _isUploading = false;
+        });
+        _showSnackBar('Foto KTP berhasil diunggah', _tealPrimary);
+    } catch (e) {
+        if (!mounted) return;
+        setState(() => _isUploading = false);
+        _showSnackBar('Gagal memproses foto', _errorColor);
     }
+}
 
     void _handlePrimaryButtonAction() async {
         if (_currentReadOnly) {
@@ -232,7 +263,7 @@ class _DetailPenyewaPageState extends State<DetailPenyewaPage> {
                 'tenant_address': _alamatAsalController.text.trim().isEmpty ? '-' : _alamatAsalController.text.trim(),
                 'notes': _catatanController.text.trim(),
                 'hubungan_pj': _selectedHubungan,
-                'foto_ktp_local': _imageFile?.path ?? '',
+                'foto_ktp_url': _ktpUrl,
             },
             'users_data/$_currentUid/rooms/$_selectedKamarId/availability_status': 'occupied',
             'users_data/$_currentUid/rooms/$_selectedKamarId/tenant_name': _namaController.text.trim(),
@@ -518,9 +549,36 @@ class _DetailPenyewaPageState extends State<DetailPenyewaPage> {
             ],
         );
     }
+bool get _hasKtpImage =>
+    _ktpUrl.isNotEmpty || _webImageBytes != null || _imageFile != null;
 
-    Widget _buildIdentitasUploadContent() {
-        if (_imageFile == null) {
+Widget _buildKtpPreview() {
+    if (_ktpUrl.isNotEmpty) {
+        return Image.network(
+            _ktpUrl,
+            fit: BoxFit.cover,
+            loadingBuilder: (context, child, progress) {
+                if (progress == null) return child;
+                return const Center(child: CircularProgressIndicator());
+            },
+            errorBuilder: (context, error, stack) {
+                return const Center(
+                    child: Icon(Icons.broken_image_outlined, size: 32, color: Color(0xFF94A3B8)),
+                );
+            },
+        );
+    }
+    if (_webImageBytes != null) {
+        return Image.memory(_webImageBytes!, fit: BoxFit.cover);
+    }
+    if (_imageFile != null) {
+        return Image.file(_imageFile!, fit: BoxFit.cover);
+    }
+    return const SizedBox.shrink();
+}
+
+Widget _buildIdentitasUploadContent() {
+    if (!_hasKtpImage) {
             return GestureDetector(
                 onTap: _showImageSourceBottomSheet,
                 child: Container(
@@ -553,22 +611,36 @@ class _DetailPenyewaPageState extends State<DetailPenyewaPage> {
                 child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                        Container(
-                            height: 160,
-                            padding: const EdgeInsets.all(8),
-                            // KOREKSI AMAN: Kondisional rendering lintas platform (Web Blob URL vs APK Android File Path)
-                            child: ClipRRect(
-                                borderRadius: BorderRadius.circular(10),
-                                child: kIsWeb 
-                                    ? Image.network(
-                                        _imageFile!.path,
-                                        fit: BoxFit.cover,
-                                      )
-                                    : Image.file(
-                                        _imageFile!,
-                                        fit: BoxFit.cover,
-                                      ),
-                            ),
+                        Stack(
+                            children: [
+                                Container(
+                                    height: 160,
+                                    padding: const EdgeInsets.all(8),
+                                    child: ClipRRect(
+                                        borderRadius: BorderRadius.circular(10),
+                                        child: _buildKtpPreview(),
+                                    ),
+                                ),
+                                if (_isUploading)
+                                    Positioned.fill(
+                                        child: Container(
+                                            color: Colors.black26,
+                                            child: const Center(
+                                                child: Column(
+                                                    mainAxisSize: MainAxisSize.min,
+                                                    children: [
+                                                        CircularProgressIndicator(color: Colors.white),
+                                                        SizedBox(height: 8),
+                                                        Text(
+                                                            'Mengunggah...',
+                                                            style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w500),
+                                                        ),
+                                                    ],
+                                                ),
+                                            ),
+                                        ),
+                                    ),
+                            ],
                         ),
                         if (!_currentReadOnly)
                             GestureDetector(
