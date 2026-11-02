@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'services/room_mirror_service.dart';
 import 'pages/beranda/beranda_page.dart';
 import 'pages/kamar/kamar_page.dart';
 import 'pages/keuangan/keuangan_page.dart';
@@ -54,9 +55,9 @@ class MainScreen extends StatefulWidget {
     @override
     State<MainScreen> createState() => _MainScreenState();
 }
-
 class _MainScreenState extends State<MainScreen> {
     int _selectedIndex = 0;
+    late final RoomMirrorService _roomMirror;
 
     static const List<Widget> _pages = [
         BerandaPage(),
@@ -64,15 +65,28 @@ class _MainScreenState extends State<MainScreen> {
         KeuanganPage(),
         LainnyaPage(),
     ];
+@override
+void initState() {
+    super.initState();
+    final uid = FirebaseAuth.instance.currentUser?.uid ?? '';
+    _roomMirror = RoomMirrorService(uid: uid);
+    _roomMirror.initialize();
+}
 
-    void _onItemTapped(int index) {
-        setState(() {
-            _selectedIndex = index;
-        });
-    }
+@override
+void dispose() {
+    _roomMirror.dispose();
+    super.dispose();
+}
 
-    @override
-    Widget build(BuildContext context) {
+void _onItemTapped(int index) {
+    setState(() {
+        _selectedIndex = index;
+    });
+}
+
+@override
+Widget build(BuildContext context) {
         return Scaffold(
             body: IndexedStack(
                 index: _selectedIndex,

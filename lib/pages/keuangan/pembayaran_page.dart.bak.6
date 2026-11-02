@@ -433,22 +433,21 @@ void _showDetailBottomSheet(Map<String, dynamic> data) {
                                     _buildDetailItem('ID Referensi', data['referensi']),
                                     
                                     const SizedBox(height: 24),
-                                    
                                     if (statusText == 'Pending' || statusText == 'Web Publik') ...[
                                         _buildBottomSheetButton(
                                             label: 'Verifikasi Pembayaran',
                                             icon: Icons.check_circle_outline_rounded,
-                                            color: _statusBerhasil,
                                             onPressed: () {
                                                 Navigator.pop(context);
                                                 _updateStatusTransaksi(data, 'Berhasil');
                                             },
                                         ),
-                                        const SizedBox(height: 12),
+                                        const SizedBox(height: 10),
                                         _buildBottomSheetButton(
-                                            label: 'Tolak Setoran Dana',
+                                            label: 'Tolak Setoran',
                                             icon: Icons.cancel_outlined,
-                                            color: _statusDitolak,
+                                            outlined: true,
+                                            danger: true,
                                             onPressed: () {
                                                 Navigator.pop(context);
                                                 _updateStatusTransaksi(data, 'Ditolak');
@@ -459,26 +458,26 @@ void _showDetailBottomSheet(Map<String, dynamic> data) {
                                             _buildBottomSheetButton(
                                                 label: 'Bagikan Kwitansi',
                                                 icon: Icons.ios_share_rounded,
-                                                color: const Color(0xFF1F2937),
                                                 onPressed: () {
                                                     Navigator.pop(context);
                                                     _shareKwitansi(data);
                                                 },
                                             ),
-                                            const SizedBox(height: 12),
+                                            const SizedBox(height: 10),
                                         ],
                                         _buildBottomSheetButton(
-                                            label: 'Tutup Detail',
+                                            label: 'Tutup',
                                             icon: Icons.close_rounded,
-                                            color: _tealPrimary,
+                                            outlined: true,
                                             onPressed: () => Navigator.pop(context),
                                         ),
                                         if (data['is_from_public'] != true) ...[
-                                            const SizedBox(height: 12),
+                                            const SizedBox(height: 10),
                                             _buildBottomSheetButton(
-                                                label: 'Arsipkan Transaksi',
+                                                label: 'Arsipkan',
                                                 icon: Icons.archive_outlined,
-                                                color: _statusDitolak,
+                                                outlined: true,
+                                                danger: true,
                                                 onPressed: () {
                                                     Navigator.pop(context);
                                                     _arsipkanTransaksi(data);
@@ -937,24 +936,46 @@ Widget _buildStatDivider() {
             ),
         );
     }
-
-    Widget _buildBottomSheetButton({required String label, required IconData icon, required Color color, required VoidCallback onPressed}) {
+Widget _buildBottomSheetButton({
+    required String label,
+    required IconData icon,
+    required VoidCallback onPressed,
+    bool outlined = false,
+    bool danger = false,
+}) {
+    final Color accent = danger ? _statusDitolak : _tealPrimary;
+    if (outlined) {
         return SizedBox(
             width: double.infinity,
-            child: ElevatedButton.icon(
+            child: OutlinedButton.icon(
                 onPressed: onPressed,
                 icon: Icon(icon, size: 18),
-                label: Text(label, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
-                style: ElevatedButton.styleFrom(
-                    backgroundColor: color,
-                    foregroundColor: Colors.white,
-                    elevation: 0,
-                    padding: const EdgeInsets.symmetric(vertical: 16),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                label: Text(label, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: accent)),
+                style: OutlinedButton.styleFrom(
+                    foregroundColor: accent,
+                    side: BorderSide(color: danger ? accent.withValues(alpha: 0.4) : const Color(0xFFE5E7EB)),
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                 ),
             ),
         );
     }
+    return SizedBox(
+        width: double.infinity,
+        child: ElevatedButton.icon(
+            onPressed: onPressed,
+            icon: Icon(icon, size: 18),
+            label: Text(label, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+            style: ElevatedButton.styleFrom(
+                backgroundColor: accent,
+                foregroundColor: Colors.white,
+                elevation: 0,
+                padding: const EdgeInsets.symmetric(vertical: 14),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+            ),
+        ),
+    );
+}
 
     Widget _buildEmptyState() {
         return Container(

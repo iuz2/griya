@@ -390,16 +390,9 @@ void _showDetailBottomSheet(Map<String, dynamic> data) {
                                                 ),
                                             ),
                                             const SizedBox(width: 12),
-                                            Container(
-                                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                                                decoration: BoxDecoration(
-                                                    color: badgeColor.withOpacity(0.1),
-                                                    borderRadius: BorderRadius.circular(8),
-                                                ),
-                                                child: Text(
-                                                    statusText.toUpperCase(),
-                                                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: badgeColor),
-                                                ),
+                                            Text(
+                                                statusText.toUpperCase(),
+                                                style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: badgeColor, letterSpacing: 0.8),
                                             ),
                                         ],
                                     ),
@@ -806,10 +799,9 @@ Widget _buildStatItem(String label, String value, Color color) {
         ),
     );
 }
-
-    Widget _buildStatDivider() {
-        return Container(height: 32, width: 1, color: const Color(0xFFF1F5F9));
-    }
+Widget _buildStatDivider() {
+    return Container(height: 32, width: 1, color: const Color(0xFFE5E7EB));
+}
 
     Widget _buildFilterChipsRow() {
         final filters = ['Semua', 'Pending', 'Berhasil', 'Ditolak'];
@@ -863,81 +855,54 @@ Widget _buildStatItem(String label, String value, Color color) {
             margin: const EdgeInsets.only(bottom: 14),
             child: Material(
                 color: Colors.white,
-                borderRadius: BorderRadius.circular(24),
+                borderRadius: BorderRadius.circular(12),
                 clipBehavior: Clip.antiAlias,
                 child: InkWell(
                     onTap: () => _showDetailBottomSheet(item),
                     child: Container(
-                        padding: const EdgeInsets.all(24.0),
+                        padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 16),
                         decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(24),
-                            border: Border.all(color: _borderSlateLight, width: 1.2),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: const Color(0xFFE5E7EB)),
                         ),
                         child: Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            crossAxisAlignment: CrossAxisAlignment.center,
+                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                                 Expanded(
                                     child: Column(
                                         crossAxisAlignment: CrossAxisAlignment.start,
                                         children: [
-                                            Row(
-                                                children: [
-                                                    Expanded(
-                                                        child: Text(
-                                                            item['penyewa'],
-                                                            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w400, color: _textSlatePrimary, letterSpacing: -0.1),
-                                                            maxLines: 1,
-                                                            overflow: TextOverflow.ellipsis,
-                                                        ),
-                                                    ),
-                                                    const SizedBox(width: 8),
-                                                    Container(
-                                                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                                                        decoration: BoxDecoration(
-                                                            color: statusColor.withOpacity(0.1),
-                                                            borderRadius: BorderRadius.circular(8),
-                                                        ),
-                                                        child: Text(
-                                                            statusText.toUpperCase(),
-                                                            style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: statusColor),
-                                                        ),
-                                                    ),
-                                                ],
-                                            ),
-                                            const SizedBox(height: 8),
                                             Text(
-                                                item['kamar'],
-                                                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w400, color: _textSlateMuted),
+                                                item['penyewa'],
+                                                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500, color: _textSlatePrimary),
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                            ),
+                                            const SizedBox(height: 4),
+                                            Text(
+                                                '${item['kamar']} · ${item['tanggal']}',
+                                                style: TextStyle(fontSize: 12, color: _textSlateMuted),
                                                 maxLines: 1,
                                                 overflow: TextOverflow.ellipsis,
                                             ),
                                         ],
                                     ),
                                 ),
-                                const SizedBox(width: 16),
-                                Flexible(
-                                    child: Column(
-                                        crossAxisAlignment: CrossAxisAlignment.end,
-                                        children: [
-                                            Text(
-                                                item['nominal'],
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w500, color: _textSlatePrimary),
-                                            ),
-                                            const SizedBox(height: 6),
-                                            Text(
-                                                item['tanggal'],
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: TextStyle(fontSize: 13, color: _textSlateMuted, fontWeight: FontWeight.w400),
-                                            ),
-                                        ],
-                                    ),
+                                const SizedBox(width: 12),
+                                Column(
+                                    crossAxisAlignment: CrossAxisAlignment.end,
+                                    children: [
+                                        Text(
+                                            item['nominal'],
+                                            style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: _textSlatePrimary),
+                                        ),
+                                        const SizedBox(height: 4),
+                                        Text(
+                                            statusText.toUpperCase(),
+                                            style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: statusColor, letterSpacing: 0.5),
+                                        ),
+                                    ],
                                 ),
-                                const SizedBox(width: 4),
-                                Icon(Icons.arrow_forward_ios_rounded, size: 12, color: const Color(0xFF94A3B8)),
                             ],
                         ),
                     ),

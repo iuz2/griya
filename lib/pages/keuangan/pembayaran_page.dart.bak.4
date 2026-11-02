@@ -355,14 +355,14 @@ void _showDetailBottomSheet(Map<String, dynamic> data) {
             backgroundColor: Colors.white,
             isScrollControlled: true,
             shape: const RoundedRectangleBorder(
-                borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+                borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
             ),
             builder: (context) {
                 return SafeArea(
                     child: Padding(
                         padding: EdgeInsets.only(
-                            left: 24, right: 24, top: 24,
-                            bottom: MediaQuery.of(context).viewInsets.bottom + 24
+                            left: 20, right: 20, top: 20,
+                            bottom: MediaQuery.of(context).viewInsets.bottom + 20
                         ),
                         child: SingleChildScrollView(
                             physics: const BouncingScrollPhysics(),
@@ -800,48 +800,44 @@ Widget _buildStatItem(String label, String value, Color color) {
 Widget _buildStatDivider() {
     return Container(height: 32, width: 1, color: const Color(0xFFE5E7EB));
 }
-
-    Widget _buildFilterChipsRow() {
-        final filters = ['Semua', 'Pending', 'Berhasil', 'Ditolak'];
-        return SizedBox(
-            height: 42,
-            child: ListView.builder(
-                scrollDirection: Axis.horizontal,
-                itemCount: filters.length,
-                itemBuilder: (context, index) {
-                    final filter = filters[index];
-                    final isActive = _selectedFilter == filter;
-                    return Padding(
-                        padding: const EdgeInsets.only(right: 10),
-                        child: Material(
-                            color: isActive ? _tealPrimary : Colors.white,
-                            borderRadius: BorderRadius.circular(12),
-                            child: InkWell(
-                                onTap: () => setState(() => _selectedFilter = filter),
-                                borderRadius: BorderRadius.circular(12),
-                                child: Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 18),
-                                    alignment: Alignment.center, 
-                                    decoration: BoxDecoration(
-                                        borderRadius: BorderRadius.circular(12),
-                                        border: Border.all(color: isActive ? _tealPrimary : _borderSlateLight, width: 1.2),
-                                    ),
+Widget _buildFilterChipsRow() {
+    final filters = ['Semua', 'Pending', 'Berhasil', 'Ditolak'];
+    return SizedBox(
+        height: 40,
+        child: ListView.builder(
+            scrollDirection: Axis.horizontal,
+            itemCount: filters.length,
+            itemBuilder: (context, index) {
+                final filter = filters[index];
+                final isActive = _selectedFilter == filter;
+                return Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: Material(
+                        color: isActive ? _tealPrimary : const Color(0xFFF3F4F6),
+                        borderRadius: BorderRadius.circular(20),
+                        child: InkWell(
+                            onTap: () => setState(() => _selectedFilter = filter),
+                            borderRadius: BorderRadius.circular(20),
+                            child: Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 16),
+                                child: Center(
                                     child: Text(
                                         filter,
                                         style: TextStyle(
-                                            fontSize: 14,
-                                            fontWeight: isActive ? FontWeight.bold : FontWeight.w400,
-                                            color: isActive ? Colors.white : const Color(0xFF475569),
+                                            fontSize: 13,
+                                            fontWeight: isActive ? FontWeight.w600 : FontWeight.w500,
+                                            color: isActive ? Colors.white : const Color(0xFF4B5563),
                                         ),
                                     ),
                                 ),
                             ),
                         ),
-                    );
-                },
-            ),
-        );
-    }
+                    ),
+                );
+            },
+        ),
+    );
+}
 
     Widget _buildPembayaranCard(Map<String, dynamic> item) {
         final String statusText = item['status'] ?? 'Pending';
@@ -940,11 +936,10 @@ Widget _buildBottomSheetButton({
     required String label,
     required IconData icon,
     required VoidCallback onPressed,
-    Color? color,
     bool outlined = false,
     bool danger = false,
 }) {
-    final Color accent = danger ? _statusDitolak : (color ?? _tealPrimary);
+    final Color accent = danger ? _statusDitolak : _tealPrimary;
     if (outlined) {
         return SizedBox(
             width: double.infinity,

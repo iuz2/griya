@@ -343,6 +343,66 @@ if (tenantId.isNotEmpty) {
         },
     );
 }
+bool _hasValidProof(dynamic raw) {
+    final url = raw?.toString() ?? '';
+    if (url.isEmpty) return false;
+    if (url == 'automatic_gateway') return false;
+    if (!url.startsWith('http')) return false;
+    return true;
+}
+
+void _showProofImage(String url) {
+    showDialog(
+        context: context,
+        builder: (ctx) {
+            return Dialog(
+                backgroundColor: Colors.black,
+                insetPadding: const EdgeInsets.all(8),
+                child: Stack(
+                    children: [
+                        InteractiveViewer(
+                            minScale: 1,
+                            maxScale: 5,
+                            child: Center(
+                                child: Image.network(
+                                    url,
+                                    fit: BoxFit.contain,
+                                    loadingBuilder: (context, child, progress) {
+                                        if (progress == null) return child;
+                                        return const SizedBox(
+                                            height: 200,
+                                            child: Center(
+                                                child: CircularProgressIndicator(color: Colors.white),
+                                            ),
+                                        );
+                                    },
+                                    errorBuilder: (context, error, stack) {
+                                        return const Padding(
+                                            padding: EdgeInsets.all(24),
+                                            child: Text(
+                                                'Gagal memuat gambar bukti.',
+                                                style: TextStyle(color: Colors.white),
+                                                textAlign: TextAlign.center,
+                                            ),
+                                        );
+                                    },
+                                ),
+                            ),
+                        ),
+                        Positioned(
+                            top: 8,
+                            right: 8,
+                            child: IconButton(
+                                icon: const Icon(Icons.close, color: Colors.white),
+                                onPressed: () => Navigator.pop(ctx),
+                            ),
+                        ),
+                    ],
+                ),
+            );
+        },
+    );
+}
 
 void _showDetailBottomSheet(Map<String, dynamic> data) {
         final String statusText = data['status'] ?? 'Pending';
@@ -431,8 +491,16 @@ void _showDetailBottomSheet(Map<String, dynamic> data) {
                                     _buildDetailItem('Metode Bayar', data['metode']),
                                     _buildDetailItem('Periode Sewa', data['tanggal']),
                                     _buildDetailItem('ID Referensi', data['referensi']),
-                                    
                                     const SizedBox(height: 24),
+                                    if (_hasValidProof(data['proof_url'])) ...[
+                                        _buildBottomSheetButton(
+                                            label: 'Lihat Bukti Transfer',
+                                            icon: Icons.receipt_long_outlined,
+                                            outlined: true,
+                                            onPressed: () => _showProofImage(data['proof_url']),
+                                        ),
+                                        const SizedBox(height: 10),
+                                    ],
                                     if (statusText == 'Pending' || statusText == 'Web Publik') ...[
                                         _buildBottomSheetButton(
                                             label: 'Verifikasi Pembayaran',
