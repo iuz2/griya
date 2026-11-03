@@ -1,12 +1,12 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_database/firebase_database.dart';
+import '../../utils/formatters.dart';
 import 'detail_kamar_page.dart';
 import 'setup_kamar_page.dart';
 
 class KamarPage extends StatefulWidget {
-    const KamarPage({Key? key}) : super(key: key);
+    const KamarPage({super.key});
 
     @override
     State<KamarPage> createState() => _KamarPageState();
@@ -15,9 +15,19 @@ class KamarPage extends StatefulWidget {
 class _KamarPageState extends State<KamarPage> {
     final TextEditingController _searchController = TextEditingController();
     final String _currentUid = FirebaseAuth.instance.currentUser?.uid ?? '';
-    
+
     String _selectedFilter = 'Semua';
     String _searchQuery = '';
+    bool _isSearchVisible = false;
+
+    static const Color _teal = Color(0xFF0F766E);
+    static const Color _tealDeep = Color(0xFF115E59);
+    static const Color _text = Color(0xFF111827);
+    static const Color _textBody = Color(0xFF1F2937);
+    static const Color _textMuted = Color(0xFF6B7280);
+    static const Color _border = Color(0xFFE5E7EB);
+    static const Color _bg = Color(0xFFECEFF1);
+    static const Color _amber = Color(0xFFD97706);
 
     @override
     void dispose() {
@@ -27,129 +37,72 @@ class _KamarPageState extends State<KamarPage> {
 
     @override
     Widget build(BuildContext context) {
-        final Query roomQuery = FirebaseDatabase.instance
-            .ref()
-            .child('users_data/$_currentUid/rooms');
+        final query = FirebaseDatabase.instance.ref('users_data/$_currentUid/rooms');
 
         return Scaffold(
-            backgroundColor: const Color(0xFFECEFF1), 
+            backgroundColor: _bg,
             body: SafeArea(
                 child: StreamBuilder<DatabaseEvent>(
-                    stream: roomQuery.onValue,
+                    stream: query.onValue,
                     builder: (context, snapshot) {
-                        List<Map<String, dynamic>> allKamarRaw = [];
+                        final rooms = _parseRooms(snapshot);
 
-                        if (snapshot.hasData && snapshot.data!.snapshot.value != null) {
-                            final Map<dynamic, dynamic> roomsMap = 
-                                snapshot.data!.snapshot.value as Map<dynamic, dynamic>;
-                            
-                            roomsMap.forEach((key, val) {
-                                final Map<dynamic, dynamic> roomData = val as Map<dynamic, dynamic>;
-                                
-                                String statusMap = 'Kosong';
-                                if (roomData['availability_status'] == 'occupied') {
-                                    statusMap = (roomData['has_pending'] == true) ? 'Bermasalah' : 'Terisi';
-                                }
-
-                                // REVISI POSITIF: Format Ribuan Rupiah dengan RegExp Tanpa Dependency Pihak Ketiga
-                                final String rawPrice = (roomData['price'] ?? 0).toString();
-                                final String formattedPrice = rawPrice.replaceAllMapped(
-                                    RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'), 
-                                    (Match m) => '${m[1]}.'
-                                );
-
-                                allKamarRaw.add({
-                                    'id': roomData['room_id']?.toString() ?? key.toString(),
-                                    'nomor': roomData['room_name']?.toString() ?? 'Tanpa Nama',
-                                    'status': statusMap,
-                                    'penghuni': roomData['availability_status'] == 'occupied' ? 'Aktif' : '-',
-                                    'harga_raw': roomData['price'] ?? 0,
-                                    'harga': 'Rp $formattedPrice / bulan',
-                                    'info': roomData['room_type']?.toString() ?? 'Standard',
-                                });
-                            });
-
-                            allKamarRaw.sort((a, b) => a['nomor'].compareTo(b['nomor']));
+                        if (snapshot.connectionState == ConnectionState.waiting && rooms.isEmpty) {
+                            return const Center(child: CircularProgressIndicator(color: _teal));
                         }
 
-                        final int totalKamar = allKamarRaw.length;
-                        final int terisiKamar = allKamarRaw.where((k) => k['status'] == 'Terisi' || k['status'] == 'Bermasalah').length;
-                        final int kosongKamar = allKamarRaw.where((k) => k['status'] == 'Kosong').length;
-
-                        final List<Map<String, dynamic>> filteredKamar = allKamarRaw.where((kamar) {
-                            final matchesSearch = kamar['nomor'].toLowerCase().contains(_searchQuery.toLowerCase());
-                            
-                            if (_selectedFilter == 'Semua') {
-                                return matchesSearch;
-                            } else if (_selectedFilter == 'Terisi') {
-                                return matchesSearch && (kamar['status'] == 'Terisi' || kamar['status'] == 'Bermasalah');
-                            } else if (_selectedFilter == 'Belum Bayar') {
-                                return matchesSearch && kamar['status'] == 'Bermasalah';
-                            }
-                            return matchesSearch && kamar['status'] == _selectedFilter;
-                        }).toList();
-
-                        if (snapshot.connectionState == ConnectionState.waiting) {
-                            return const Center(child: CircularProgressIndicator(color: Color(0xFF0F766E)));
-                        }
+                        final filtered = _filter(rooms);
+                        final total = rooms.length;
+                        final terisi = rooms.where((r) => r['status'] == 'Terisi' || r['status'] == 'Menunggak').length;
+                        final kosong = rooms.where((r) => r['status'] == 'Kosong').length;
 
                         return CustomScrollView(
                             physics: const BouncingScrollPhysics(),
                             slivers: [
-                                SliverAppBar(
-                                    backgroundColor: Colors.white,
-                                    elevation: 0,
-                                    scrolledUnderElevation: 0,
-                                    pinned: false,
-                                    // REVISI POSITIF: Selaraskan Warna Status Bar Atas Menjadi Putih Bersih
-                                    systemOverlayStyle: const SystemUiOverlayStyle(
-                                        statusBarColor: Colors.white,
-                                        statusBarIconBrightness: Brightness.dark,
-                                    ),
-                                    title: const Text(
-                                        'Manajemen Kamar',
-                                        style: TextStyle(color: Color(0xFF0F172A), fontSize: 18, fontWeight: FontWeight.bold),
-                                    ),
-                                    centerTitle: true,
-                                ),
-
                                 SliverToBoxAdapter(
                                     child: Padding(
-                                        padding: const EdgeInsets.fromLTRB(20.0, 16.0, 20.0, 4.0),
-                                        child: _buildStatistikOverviewCard(totalKamar, terisiKamar, kosongKamar),
+                                        padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                                        child: _header(total, terisi, kosong),
                                     ),
                                 ),
-
-                                SliverAppBar(
-                                    backgroundColor: const Color(0xFFECEFF1), 
-                                    elevation: 0,
-                                    scrolledUnderElevation: 0,
-                                    pinned: true, 
-                                    automaticallyImplyLeading: false,
-                                    toolbarHeight: 124, 
-                                    title: Padding(
-                                        padding: const EdgeInsets.symmetric(horizontal: 4.0),
-                                        child: Column(
-                                            mainAxisSize: MainAxisSize.min,
+                                SliverToBoxAdapter(
+                                    child: Padding(
+                                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+                                        child: Row(
                                             children: [
-                                                _buildSearchSection(),
-                                                const SizedBox(height: 14),
-                                                _buildFilterChipsRow(),
+                                                Expanded(child: _searchField()),
+                                                const SizedBox(width: 8),
+                                                _iconButton(
+                                                    icon: Icons.search_rounded,
+                                                    active: _isSearchVisible,
+                                                    onTap: () {
+                                                        setState(() {
+                                                            _isSearchVisible = !_isSearchVisible;
+                                                            if (!_isSearchVisible) {
+                                                                _searchController.clear();
+                                                                _searchQuery = '';
+                                                            }
+                                                        });
+                                                    },
+                                                ),
                                             ],
                                         ),
                                     ),
                                 ),
-
-                                filteredKamar.isEmpty 
-                                    ? SliverToBoxAdapter(child: _buildEmptyState())
+                                SliverToBoxAdapter(
+                                    child: Padding(
+                                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                                        child: _filterChips(),
+                                    ),
+                                ),
+                                filtered.isEmpty
+                                    ? SliverToBoxAdapter(child: _emptyState())
                                     : SliverPadding(
-                                        padding: const EdgeInsets.fromLTRB(20.0, 4.0, 20.0, 80.0),
+                                        padding: const EdgeInsets.fromLTRB(16, 4, 16, 100),
                                         sliver: SliverList(
                                             delegate: SliverChildBuilderDelegate(
-                                                (context, index) {
-                                                    return _buildKamarCard(filteredKamar[index]);
-                                                },
-                                                childCount: filteredKamar.length,
+                                                (context, i) => _card(filtered[i]),
+                                                childCount: filtered.length,
                                             ),
                                         ),
                                     ),
@@ -158,111 +111,216 @@ class _KamarPageState extends State<KamarPage> {
                     },
                 ),
             ),
-            floatingActionButton: _buildFAB(),
+            floatingActionButton: FloatingActionButton.extended(
+                onPressed: () => Navigator.push(context,
+                    MaterialPageRoute(builder: (_) => const SetupKamarPage())),
+                backgroundColor: _teal,
+                foregroundColor: Colors.white,
+                elevation: 2,
+                icon: const Icon(Icons.add_rounded, size: 20),
+                label: const Text('Kamar Baru',
+                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+            ),
         );
     }
-    
-    Widget _buildStatistikOverviewCard(int total, int terisi, int kosong) {
+
+    List<Map<String, dynamic>> _parseRooms(AsyncSnapshot<DatabaseEvent> snap) {
+        final list = <Map<String, dynamic>>[];
+        if (!snap.hasData || snap.data!.snapshot.value == null) return list;
+        final raw = snap.data!.snapshot.value as Map<dynamic, dynamic>;
+        raw.forEach((key, val) {
+            if (val is! Map) return;
+            final occupied = val['availability_status'] == 'occupied';
+            final pending = val['has_pending'] == true;
+            String status = 'Kosong';
+            if (occupied && pending) {
+                status = 'Menunggak';
+            } else if (occupied) {
+                status = 'Terisi';
+            }
+            list.add({
+                'id': val['room_id']?.toString() ?? key.toString(),
+                'nomor': val['room_name']?.toString() ?? '-',
+                'status': status,
+                'harga': int.tryParse((val['price'] ?? 0).toString()) ?? 0,
+                'tipe': val['room_type']?.toString() ?? 'Standard',
+            });
+        });
+        list.sort((a, b) => _naturalCompare(a['nomor'] as String, b['nomor'] as String));
+        return list;
+    }
+
+    int _naturalCompare(String a, String b) {
+        final re = RegExp(r'(\d+)|(\D+)');
+        final ma = re.allMatches(a).toList();
+        final mb = re.allMatches(b).toList();
+        final n = ma.length < mb.length ? ma.length : mb.length;
+        for (var i = 0; i < n; i++) {
+            final va = ma[i].group(0)!;
+            final vb = mb[i].group(0)!;
+            final na = int.tryParse(va);
+            final nb = int.tryParse(vb);
+            if (na != null && nb != null) {
+                if (na != nb) return na.compareTo(nb);
+            } else {
+                final c = va.toLowerCase().compareTo(vb.toLowerCase());
+                if (c != 0) return c;
+            }
+        }
+        return ma.length.compareTo(mb.length);
+    }
+
+    List<Map<String, dynamic>> _filter(List<Map<String, dynamic>> rooms) {
+        return rooms.where((r) {
+            if (_searchQuery.isNotEmpty &&
+                !(r['nomor'] as String).toLowerCase().contains(_searchQuery.toLowerCase())) {
+                return false;
+            }
+            if (_selectedFilter == 'Semua') return true;
+            if (_selectedFilter == 'Terisi') return r['status'] == 'Terisi' || r['status'] == 'Menunggak';
+            if (_selectedFilter == 'Belum Bayar') return r['status'] == 'Menunggak';
+            return r['status'] == _selectedFilter;
+        }).toList();
+    }
+
+    Widget _header(int total, int terisi, int kosong) {
         return Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(24.0), 
+            padding: const EdgeInsets.all(20),
             decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(24.0), 
-                border: Border.all(color: const Color(0xFFCFD8DC), width: 1.2),
+                gradient: const LinearGradient(
+                    colors: [_teal, _tealDeep],
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                ),
+                borderRadius: BorderRadius.circular(16),
             ),
-            child: Row(
+            child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                    _buildStatItem('Total Unit', total.toString(), const Color(0xFF1E293B)),
-                    _buildStatDivider(),
-                    _buildStatItem('Terisi', terisi.toString(), const Color(0xFF0F766E)),
-                    _buildStatDivider(),
-                    _buildStatItem('Kosong', kosong.toString(), const Color(0xFF64748B)),
+                    const Text('Kamar',
+                        style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: Colors.white, letterSpacing: -0.2)),
+                    const SizedBox(height: 4),
+                    Text('$total unit terdaftar',
+                        style: TextStyle(fontSize: 13, color: Colors.white.withValues(alpha: 0.85))),
+                    const SizedBox(height: 18),
+                    Row(
+                        children: [
+                            _statItem('Terisi', terisi, true),
+                            _statDivider(),
+                            _statItem('Kosong', kosong, false),
+                        ],
+                    ),
                 ],
             ),
         );
     }
 
-    Widget _buildStatItem(String label, String value, Color color) {
+    Widget _statItem(String label, int value, bool filled) {
         return Expanded(
             child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                    Text(value, style: TextStyle(fontSize: 26, fontWeight: FontWeight.w500, color: color)),
-                    const SizedBox(height: 4),
-                    Text(label, style: const TextStyle(fontSize: 13, color: Color(0xFF64748B), fontWeight: FontWeight.w400)),
+                    Text('$value',
+                        style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700, color: Colors.white)),
+                    const SizedBox(height: 2),
+                    Text(label,
+                        style: TextStyle(fontSize: 12, color: Colors.white.withValues(alpha: filled ? 0.9 : 0.7))),
                 ],
             ),
         );
     }
+Widget _statDivider() => Container(
+    margin: const EdgeInsets.symmetric(horizontal: 16),
+    height: 36, width: 1, color: Colors.white.withValues(alpha: 0.2),
+);
 
-    Widget _buildStatDivider() {
-        return Container(height: 32, width: 1, color: const Color(0xFFCFD8DC));
-    }
-
-    Widget _buildSearchSection() {
-        return Container(
-            height: 54, 
-            decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: const Color(0xFFCFD8DC), width: 1.2),
-            ),
-            child: TextField(
-                controller: _searchController,
-                onChanged: (value) => setState(() => _searchQuery = value),
-                style: const TextStyle(fontSize: 16, color: Color(0xFF0F172A), fontWeight: FontWeight.w400),
-                decoration: InputDecoration(
-                    hintText: 'Cari nomor kamar kos...',
-                    hintStyle: const TextStyle(color: Color(0xFF94A3B8), fontSize: 15),
-                    prefixIcon: const Icon(Icons.search_rounded, color: Color(0xFF64748B), size: 22),
-                    suffixIcon: _searchQuery.isNotEmpty
-                        ? IconButton(
-                                icon: const Icon(Icons.cancel_rounded, color: Color(0xFF64748B), size: 20),
-                                onPressed: () {
-                                    _searchController.clear();
-                                    setState(() => _searchQuery = '');
-                                },
-                            )
-                        : null,
-                    border: InputBorder.none,
-                    contentPadding: const EdgeInsets.symmetric(vertical: 14),
+    Widget _iconButton({required IconData icon, required bool active, required VoidCallback onTap}) {
+        return Material(
+            color: _isSearchVisible ? _teal : Colors.white,
+            borderRadius: BorderRadius.circular(10),
+            child: InkWell(
+                onTap: onTap,
+                borderRadius: BorderRadius.circular(10),
+                child: Container(
+                    width: 44, height: 44,
+                    decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: _isSearchVisible ? _teal : _border),
+                    ),
+                    alignment: Alignment.center,
+                    child: Icon(icon, size: 20, color: _isSearchVisible ? Colors.white : _textMuted),
                 ),
             ),
         );
     }
 
-    Widget _buildFilterChipsRow() {
-        final filters = ['Semua', 'Terisi', 'Kosong', 'Belum Bayar'];
+    Widget _searchField() {
+        if (!_isSearchVisible) {
+            return Container(
+                height: 44,
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: _border),
+                ),
+                alignment: Alignment.centerLeft,
+                child: Text(
+                    _searchQuery.isEmpty ? 'Cari kamar' : _searchQuery,
+                    style: TextStyle(fontSize: 14, color: _searchQuery.isEmpty ? _textMuted : _textBody),
+                ),
+            );
+        }
+        return Container(
+            height: 44,
+            decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: _border),
+            ),
+            child: TextField(
+                controller: _searchController,
+                autofocus: true,
+                onChanged: (v) => setState(() => _searchQuery = v),
+                style: const TextStyle(fontSize: 14, color: _textBody),
+                decoration: const InputDecoration(
+                    hintText: 'Cari kamar',
+                    hintStyle: TextStyle(fontSize: 14, color: _textMuted),
+                    prefixIcon: Icon(Icons.search_rounded, size: 18, color: _textMuted),
+                    border: InputBorder.none,
+                    contentPadding: EdgeInsets.symmetric(vertical: 12),
+                ),
+            ),
+        );
+    }
+
+    Widget _filterChips() {
+        const filters = ['Semua', 'Terisi', 'Kosong', 'Belum Bayar'];
         return SizedBox(
-            height: 42, 
+            height: 38,
             child: ListView.builder(
                 scrollDirection: Axis.horizontal,
                 itemCount: filters.length,
-                itemBuilder: (context, index) {
-                    final filter = filters[index];
-                    final isActive = _selectedFilter == filter;
+                itemBuilder: (_, i) {
+                    final f = filters[i];
+                    final active = _selectedFilter == f;
                     return Padding(
-                        padding: const EdgeInsets.only(right: 10),
+                        padding: const EdgeInsets.only(right: 8),
                         child: Material(
-                            color: isActive ? const Color(0xFF0F766E) : Colors.white,
-                            borderRadius: BorderRadius.circular(12),
+                            color: active ? _teal : const Color(0xFFF3F4F6),
+                            borderRadius: BorderRadius.circular(20),
                             child: InkWell(
-                                onTap: () => setState(() => _selectedFilter = filter),
-                                borderRadius: BorderRadius.circular(12),
-                                child: Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 18),
-                                    alignment: Alignment.center, // REVISI POSITIF: Memaksa text filter presisi di tengah vertikal
-                                    decoration: BoxDecoration(
-                                        borderRadius: BorderRadius.circular(12),
-                                        border: Border.all(color: isActive ? const Color(0xFF0F766E) : const Color(0xFFCFD8DC), width: 1.2),
-                                    ),
-                                    child: Text(
-                                        filter,
-                                        style: TextStyle(
-                                            fontSize: 14, 
-                                            fontWeight: isActive ? FontWeight.bold : FontWeight.w400, 
-                                            color: isActive ? Colors.white : const Color(0xFF475569),
-                                        ),
+                                onTap: () => setState(() => _selectedFilter = f),
+                                borderRadius: BorderRadius.circular(20),
+                                child: Padding(
+                                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                                    child: Center(
+                                        child: Text(f,
+                                            style: TextStyle(
+                                                fontSize: 13,
+                                                fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+                                                color: active ? Colors.white : const Color(0xFF4B5563),
+                                            )),
                                     ),
                                 ),
                             ),
@@ -273,92 +331,73 @@ class _KamarPageState extends State<KamarPage> {
         );
     }
 
-    Widget _buildKamarCard(Map<String, dynamic> kamar) {
-        Color badgeBgColor;
-        Color badgeTextColor;
-        String statusText = kamar['status'];
+    Widget _card(Map<String, dynamic> room) {
+        final status = room['status'] as String;
+        Color statusColor = _textMuted;
+        if (status == 'Terisi') statusColor = _teal;
+        if (status == 'Menunggak') statusColor = _amber;
+        if (status == 'Kosong') statusColor = _textMuted;
 
-        switch (kamar['status']) {
-            case 'Terisi':
-                badgeBgColor = const Color(0xFFCCFBF1);
-                badgeTextColor = const Color(0xFF115E59);
-                break;
-            case 'Kosong':
-                badgeBgColor = const Color(0xFFF1F5F9);
-                badgeTextColor = const Color(0xFF475569);
-                break;
-            case 'Bermasalah':
-                badgeBgColor = const Color(0xFFFEE2E2);
-                badgeTextColor = const Color(0xFF991B1B);
-                statusText = 'Belum Bayar';
-                break;
-            default:
-                badgeBgColor = const Color(0xFFF1F5F9);
-                badgeTextColor = const Color(0xFF475569);
-        }
-
-        final Map<String, dynamic> mappedKamarData = {
-            'room_id': kamar['id'],
-            'nomor_kamar': kamar['nomor'],
-            'status': statusText,
-            'harga_sewa': kamar['harga_raw'],
-            'room_type': kamar['info'],
-        };
-
-        return Container(
-            margin: const EdgeInsets.only(bottom: 14),
+        return Padding(
+            padding: const EdgeInsets.only(bottom: 10),
             child: Material(
                 color: Colors.white,
-                borderRadius: BorderRadius.circular(24),
+                borderRadius: BorderRadius.circular(12),
                 clipBehavior: Clip.antiAlias,
                 child: InkWell(
-                    onTap: () {
-                        // REVISI POSITIF: Aksi ketuk menyatu ke seluruh area kartu agar ramah lansia/berbagai kalangan usia
-                        Navigator.push(
-                            context,
-                            MaterialPageRoute(builder: (context) => DetailKamarPage(kamar: mappedKamarData)),
-                        );
-                    },
+                    onTap: () => Navigator.push(context, MaterialPageRoute(
+                        builder: (_) => DetailKamarPage(kamar: {
+                            'room_id': room['id'],
+                            'nomor_kamar': room['nomor'],
+                            'status': status,
+                            'harga_sewa': room['harga'],
+                            'room_type': room['tipe'],
+                        }))),
                     child: Container(
-                        padding: const EdgeInsets.all(24.0),
+                        padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 16),
                         decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(24),
-                            border: Border.all(color: const Color(0xFFCFD8DC), width: 1.2),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: _border),
                         ),
                         child: Row(
                             children: [
+                                Container(
+                                    width: 44, height: 44,
+                                    decoration: BoxDecoration(
+                                        color: const Color(0xFFF0FDFA),
+                                        borderRadius: BorderRadius.circular(10),
+                                    ),
+                                    alignment: Alignment.center,
+                                    child: Text(
+                                        (room['nomor'] as String).isEmpty ? '?' : (room['nomor'] as String).substring(0, 1).toUpperCase(),
+                                        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: _teal),
+                                    ),
+                                ),
+                                const SizedBox(width: 12),
                                 Expanded(
                                     child: Column(
                                         crossAxisAlignment: CrossAxisAlignment.start,
                                         children: [
-                                            Row(
-                                                children: [
-                                                    Text(
-                                                        'Kamar ${kamar['nomor']}',
-                                                        style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w400, color: Color(0xFF0F172A)),
-                                                    ),
-                                                    const SizedBox(width: 10),
-                                                    Container(
-                                                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                                                        decoration: BoxDecoration(color: badgeBgColor, borderRadius: BorderRadius.circular(8)),
-                                                        child: Text(
-                                                            statusText,
-                                                            style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: badgeTextColor),
-                                                        ),
-                                                    ),
-                                                ],
-                                            ),
-                                            const SizedBox(height: 10),
-                                            Text(
-                                                'Tipe: ${kamar['info']}',
-                                                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w400, color: Color(0xFF1E293B)),
-                                            ),
-                                            const SizedBox(height: 6),
-                                            Text(kamar['harga'], style: const TextStyle(fontSize: 14, color: Color(0xFF64748B), fontWeight: FontWeight.w400)),
+                                            Text('Kamar ${room['nomor']}',
+                                                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: _text),
+                                                maxLines: 1, overflow: TextOverflow.ellipsis),
+                                            const SizedBox(height: 3),
+                                            Text('${room['tipe']} · ${formatRupiah(room['harga'])}',
+                                                style: const TextStyle(fontSize: 12, color: _textMuted),
+                                                maxLines: 1, overflow: TextOverflow.ellipsis),
                                         ],
                                     ),
                                 ),
-                                const Icon(Icons.arrow_forward_ios_rounded, size: 14, color: Color(0xFF94A3B8)),
+                                const SizedBox(width: 8),
+                                Text(status.toUpperCase(),
+                                    style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w700,
+                                        color: statusColor,
+                                        letterSpacing: 0.5,
+                                    )),
+                                const SizedBox(width: 4),
+                                const Icon(Icons.chevron_right_rounded, size: 20, color: _textMuted),
                             ],
                         ),
                     ),
@@ -367,47 +406,37 @@ class _KamarPageState extends State<KamarPage> {
         );
     }
 
-    Widget _buildEmptyState() {
-        return Container(
-            width: double.infinity,
-            padding: const EdgeInsets.symmetric(vertical: 60, horizontal: 16),
-            alignment: Alignment.center,
+    Widget _emptyState() {
+        return Padding(
+            padding: const EdgeInsets.symmetric(vertical: 60, horizontal: 24),
             child: Column(
                 children: [
-                    const Text('🚪', style: TextStyle(fontSize: 44)),
+                    Icon(Icons.meeting_room_outlined, size: 40, color: _textMuted.withValues(alpha: 0.5)),
                     const SizedBox(height: 12),
-                    const Text('Tidak ada data kamar', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w400, color: Color(0xFF0F172A))),
+                    const Text('Belum ada kamar',
+                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: _text)),
                     const SizedBox(height: 4),
-                    const Text('Hasil tidak ditemukan atau data database masih kosong.', style: TextStyle(fontSize: 14, color: Color(0xFF64748B))),
-                    const SizedBox(height: 12),
-                    TextButton(
-                        onPressed: () {
-                            setState(() {
+                    Text(
+                        _searchQuery.isNotEmpty || _selectedFilter != 'Semua'
+                            ? 'Coba ubah filter atau kata kunci.'
+                            : 'Tambahkan kamar lewat tombol di bawah.',
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(fontSize: 13, color: _textMuted),
+                    ),
+                    if (_searchQuery.isNotEmpty || _selectedFilter != 'Semua') ...[
+                        const SizedBox(height: 12),
+                        TextButton(
+                            onPressed: () => setState(() {
                                 _selectedFilter = 'Semua';
                                 _searchController.clear();
                                 _searchQuery = '';
-                            });
-                        },
-                        child: const Text('Reset Filter', style: TextStyle(color: Color(0xFF0F766E), fontWeight: FontWeight.bold)),
-                    )
+                            }),
+                            child: const Text('Reset Filter',
+                                style: TextStyle(color: _teal, fontWeight: FontWeight.w600)),
+                        ),
+                    ],
                 ],
             ),
-        );
-    }
-
-    Widget _buildFAB() {
-        return FloatingActionButton.extended(
-            heroTag: null, 
-            onPressed: () {
-                Navigator.push(
-                    context,
-                    MaterialPageRoute(builder: (context) => const SetupKamarPage()),
-                );
-            },
-            backgroundColor: const Color(0xFF0F766E),
-            elevation: 2,
-            icon: const Icon(Icons.add_circle_outline_rounded, color: Colors.white, size: 20),
-            label: const Text('Kamar Baru', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w500, fontSize: 15)),
         );
     }
 }

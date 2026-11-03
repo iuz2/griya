@@ -1,54 +1,31 @@
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_database/firebase_database.dart';
+import '../../utils/formatters.dart';
 import '../keuangan/pembayaran_page.dart';
+import '../keuangan/catat_pembayaran_page.dart';
 
 class BerandaPage extends StatefulWidget {
-    const BerandaPage({Key? key}) : super(key: key);
+    const BerandaPage({super.key});
 
     @override
     State<BerandaPage> createState() => _BerandaPageState();
 }
 
-class _BerandaPageState extends State<BerandaPage> with SingleTickerProviderStateMixin {
-    late AnimationController _animationController;
-    late Animation<double> _fadeAnimation;
-
-    @override
-    void initState() {
-        super.initState();
-        _animationController = AnimationController(
-            vsync: this,
-            duration: const Duration(milliseconds: 350),
-        );
-        _fadeAnimation = Tween<double>(begin: 0.0, end: 1.0).animate(
-            CurvedAnimation(parent: _animationController, curve: Curves.linear),
-        );
-        _animationController.forward();
-    }
-
-    @override
-    void dispose() {
-        _animationController.dispose();
-        super.dispose();
-    }
+class _BerandaPageState extends State<BerandaPage> {
+    static const Color _teal = Color(0xFF0F766E);
+    static const Color _tealDeep = Color(0xFF115E59);
+    static const Color _text = Color(0xFF111827);
+    static const Color _textBody = Color(0xFF1F2937);
+    static const Color _textMuted = Color(0xFF6B7280);
+    static const Color _border = Color(0xFFE5E7EB);
+    static const Color _bg = Color(0xFFECEFF1);
 
     Future<void> _handleRefresh() async {
-        _animationController.reset();
-        await Future.delayed(const Duration(milliseconds: 200));
-        _animationController.forward();
+        await Future.delayed(const Duration(milliseconds: 300));
     }
 
-    String _formatRupiah(int value) {
-        final String raw = value.toString();
-        final String formatted = raw.replaceAllMapped(
-            RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'),
-            (Match m) => '${m[1]}.',
-        );
-        return 'Rp $formatted';
-    }
-
-    Map<String, dynamic> _parseBerandaData(AsyncSnapshot<DatabaseEvent> snapshot) {
+    Map<String, dynamic> _parse(AsyncSnapshot<DatabaseEvent> snapshot) {
         final result = <String, dynamic>{
             'propertyName': '',
             'thisMonth': 0,
@@ -57,11 +34,8 @@ class _BerandaPageState extends State<BerandaPage> with SingleTickerProviderStat
             'occupiedRooms': 0,
             'recent': <Map<String, String>>[],
         };
-        if (!snapshot.hasData || snapshot.data!.snapshot.value == null) {
-            return result;
-        }
-        final Map<dynamic, dynamic> userData =
-            snapshot.data!.snapshot.value as Map<dynamic, dynamic>;
+        if (!snapshot.hasData || snapshot.data!.snapshot.value == null) return result;
+        final userData = snapshot.data!.snapshot.value as Map<dynamic, dynamic>;
 
         if (userData['profile'] is Map) {
             final p = userData['profile'] as Map<dynamic, dynamic>;
@@ -70,13 +44,10 @@ class _BerandaPageState extends State<BerandaPage> with SingleTickerProviderStat
 
         if (userData['rooms'] is Map) {
             final rooms = userData['rooms'] as Map<dynamic, dynamic>;
-            int total = 0;
-            int occupied = 0;
+            int total = 0, occupied = 0;
             rooms.forEach((_, v) {
                 total++;
-                if (v is Map && v['availability_status'] == 'occupied') {
-                    occupied++;
-                }
+                if (v is Map && v['availability_status'] == 'occupied') occupied++;
             });
             result['totalRooms'] = total;
             result['occupiedRooms'] = occupied;
@@ -88,23 +59,18 @@ class _BerandaPageState extends State<BerandaPage> with SingleTickerProviderStat
             final currentKey = '${now.year}-${now.month}';
             final prevMonth = DateTime(now.year, now.month - 1);
             final prevKey = '${prevMonth.year}-${prevMonth.month}';
-            int thisMonth = 0;
-            int lastMonth = 0;
-
-            final List<MapEntry<int, Map<String, String>>> recentEntries = [];
+            int thisMonth = 0, lastMonth = 0;
+            final entries = <MapEntry<int, Map<String, String>>>[];
 
             payments.forEach((key, v) {
                 if (v is! Map) return;
                 if (v['is_archived'] == true) return;
-                final status = (v['status'] ?? '').toString();
-                if (status != 'verified') return;
+                if ((v['status'] ?? '').toString() != 'verified') return;
 
                 final amountStr = (v['amount'] ?? '0').toString().replaceAll(RegExp(r'[^\d]'), '');
                 final amount = int.tryParse(amountStr) ?? 0;
+                final ts = int.tryParse((v['verified_at'] ?? v['timestamp'] ?? '0').toString()) ?? 0;
 
-                final ts = int.tryParse(
-                    (v['verified_at'] ?? v['timestamp'] ?? '0').toString(),
-                ) ?? 0;
                 if (ts > 0) {
                     final dt = DateTime.fromMillisecondsSinceEpoch(ts);
                     final k = '${dt.year}-${dt.month}';
@@ -116,326 +82,305 @@ class _BerandaPageState extends State<BerandaPage> with SingleTickerProviderStat
                 final tenantName = (v['tenant_name'] ?? v['penyewa'] ?? 'Penyewa').toString();
                 final period = (v['payment_period'] ?? '-').toString();
 
-                recentEntries.add(MapEntry(ts, {
+                entries.add(MapEntry(ts, {
                     'unit': roomName.isEmpty ? 'Pembayaran' : 'Kamar $roomName',
-                    'action': 'Pembayaran dari $tenantName',
+                    'action': tenantName,
                     'time': period,
-                    'val': '+${_formatRupiah(amount)}',
+                    'val': '+${formatRupiah(amount)}',
                 }));
             });
 
-            recentEntries.sort((a, b) => b.key.compareTo(a.key));
+            entries.sort((a, b) => b.key.compareTo(a.key));
             result['thisMonth'] = thisMonth;
             result['lastMonth'] = lastMonth;
-            result['recent'] = recentEntries.take(5).map((e) => e.value).toList();
+            result['recent'] = entries.take(5).map((e) => e.value).toList();
         }
 
         return result;
     }
 
-    String _getGreeting() {
-        final hour = DateTime.now().hour;
-        if (hour < 12) return 'Pagi';
-        if (hour < 18) return 'Siang';
-        return 'Malam';
+    String _greeting() {
+        final h = DateTime.now().hour;
+        if (h < 11) return 'Selamat pagi';
+        if (h < 15) return 'Selamat siang';
+        if (h < 19) return 'Selamat sore';
+        return 'Selamat malam';
     }
 
     @override
     Widget build(BuildContext context) {
         return Scaffold(
-            backgroundColor: const Color(0xFFECEFF1),
-            appBar: AppBar(
-                backgroundColor: const Color(0xFFECEFF1),
-                elevation: 0,
-                scrolledUnderElevation: 0,
-                toolbarHeight: 16,
-            ),
-            body: StreamBuilder<DatabaseEvent>(
-                stream: FirebaseDatabase.instance
-                    .ref()
-                    .child('users_data/${FirebaseAuth.instance.currentUser?.uid ?? ''}')
-                    .onValue,
-                builder: (context, snapshot) {
-                    if (snapshot.connectionState == ConnectionState.waiting) {
-                        return const Center(
-                            child: CircularProgressIndicator(color: Color(0xFF0F766E)),
-                        );
-                    }
+            backgroundColor: _bg,
+            body: SafeArea(
+                child: StreamBuilder<DatabaseEvent>(
+                    stream: FirebaseDatabase.instance
+                        .ref()
+                        .child('users_data/${FirebaseAuth.instance.currentUser?.uid ?? ''}')
+                        .onValue,
+                    builder: (context, snapshot) {
+                        if (snapshot.connectionState == ConnectionState.waiting) {
+                            return const Center(child: CircularProgressIndicator(color: _teal));
+                        }
 
-                    Map<String, dynamic> data;
-                    try {
-                        data = _parseBerandaData(snapshot);
-                    } catch (e) {
-                        debugPrint('Parse Beranda gagal: $e');
-                        data = {
-                            'propertyName': '',
-                            'thisMonth': 0,
-                            'lastMonth': 0,
-                            'totalRooms': 0,
-                            'occupiedRooms': 0,
-                            'recent': <Map<String, String>>[],
-                        };
-                    }
+                        Map<String, dynamic> data;
+                        try {
+                            data = _parse(snapshot);
+                        } catch (e) {
+                            debugPrint('Parse Beranda gagal: $e');
+                            data = {
+                                'propertyName': '',
+                                'thisMonth': 0,
+                                'lastMonth': 0,
+                                'totalRooms': 0,
+                                'occupiedRooms': 0,
+                                'recent': <Map<String, String>>[],
+                            };
+                        }
 
-                    final String propertyName = (data['propertyName'] as String?) ?? '';
-                    final int thisMonth = (data['thisMonth'] as int?) ?? 0;
-                    final int lastMonth = (data['lastMonth'] as int?) ?? 0;
-                    final int totalRooms = (data['totalRooms'] as int?) ?? 0;
-                    final int occupiedRooms = (data['occupiedRooms'] as int?) ?? 0;
-                    final List<Map<String, String>> recent =
-                        (data['recent'] as List<Map<String, String>>?) ?? <Map<String, String>>[];
+                        final propertyName = (data['propertyName'] as String?) ?? '';
+                        final thisMonth = (data['thisMonth'] as int?) ?? 0;
+                        final lastMonth = (data['lastMonth'] as int?) ?? 0;
+                        final totalRooms = (data['totalRooms'] as int?) ?? 0;
+                        final occupiedRooms = (data['occupiedRooms'] as int?) ?? 0;
+                        final recent = (data['recent'] as List<Map<String, String>>?) ?? [];
 
-                    return RefreshIndicator(
-                        onRefresh: _handleRefresh,
-                        color: const Color(0xFF0F766E),
-                        backgroundColor: Colors.white,
-                        child: FadeTransition(
-                            opacity: _fadeAnimation,
+                        return RefreshIndicator(
+                            onRefresh: _handleRefresh,
+                            color: _teal,
+                            backgroundColor: Colors.white,
                             child: SingleChildScrollView(
                                 physics: const AlwaysScrollableScrollPhysics(),
-                                padding: const EdgeInsets.fromLTRB(20.0, 4.0, 20.0, 32.0),
+                                padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
                                 child: Column(
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
-                                        _buildSimpleHeader(propertyName),
-                                        const SizedBox(height: 24),
-                                        _buildCardWrapper(child: _buildBigTextIncome(thisMonth, lastMonth)),
-                                        const SizedBox(height: 16),
-                                        _buildCardWrapper(child: _buildSimpleProgressOccupancy(totalRooms, occupiedRooms)),
-                                        const SizedBox(height: 16),
-                                        _buildJumboActionButtons(context),
-                                        const SizedBox(height: 24),
-                                        _buildCardWrapper(child: _buildCleanActivityLog(recent)),
+                                        _header(propertyName, thisMonth, lastMonth),
+                                        const SizedBox(height: 14),
+                                        _occupancyCard(totalRooms, occupiedRooms),
+                                        const SizedBox(height: 14),
+                                        _actions(context),
+                                        const SizedBox(height: 14),
+                                        _activityCard(recent),
                                     ],
                                 ),
                             ),
-                        ),
-                    );
-                },
+                        );
+                    },
+                ),
             ),
         );
     }
 
-    Widget _buildCardWrapper({required Widget child}) {
+    Widget _header(String propertyName, int thisMonth, int lastMonth) {
+        String trend = '';
+        Color trendColor = Colors.white70;
+        if (thisMonth == 0) {
+            trend = 'Belum ada pemasukan bulan ini';
+        } else if (lastMonth > 0) {
+            final pct = ((thisMonth - lastMonth) / lastMonth * 100).round();
+            if (pct >= 0) {
+                trend = 'Naik $pct% dari bulan lalu';
+            } else {
+                trend = 'Turun ${pct.abs()}% dari bulan lalu';
+                trendColor = const Color(0xFFFCA5A5);
+            }
+        } else {
+            trend = 'Baru bulan ini';
+        }
+
         return Container(
             width: double.infinity,
-            padding: const EdgeInsets.all(24.0),
+            padding: const EdgeInsets.all(20),
             decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(24.0),
-                border: Border.all(color: const Color(0xFFCFD8DC), width: 1.2),
+                gradient: const LinearGradient(
+                    colors: [_teal, _tealDeep],
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                ),
+                borderRadius: BorderRadius.circular(16),
             ),
-            child: child,
-        );
-    }
-
-    Widget _buildSimpleHeader([String propertyName = '']) {
-        final subtitle = propertyName.isEmpty
-            ? 'Berikut adalah kondisi kos Anda hari ini.'
-            : 'Berikut kondisi $propertyName hari ini.';
-        return Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-                Text(
-                    'Selamat ${_getGreeting()}',
-                    style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w400, color: Color(0xFF0F172A), letterSpacing: -0.4),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                    subtitle,
-                    style: const TextStyle(fontSize: 14, color: Color(0xFF64748B), fontWeight: FontWeight.w400),
-                ),
-            ],
-        );
-    }
-
-    Widget _buildBigTextIncome([int thisMonth = 0, int lastMonth = 0]) {
-        String trendText = 'Belum ada pemasukan bulan ini';
-        Color trendColor = const Color(0xFF64748B);
-        if (thisMonth > 0) {
-            if (lastMonth > 0) {
-                final double pct = (thisMonth - lastMonth) / lastMonth * 100;
-                if (pct >= 0) {
-                    trendText = '↑ Naik ${pct.toStringAsFixed(0)}% dari bulan lalu';
-                    trendColor = const Color(0xFF0F766E);
-                } else {
-                    trendText = '↓ Turun ${pct.abs().toStringAsFixed(0)}% dari bulan lalu';
-                    trendColor = const Color(0xFFDC2626);
-                }
-            } else {
-                trendText = '↑ Baru bulan ini';
-                trendColor = const Color(0xFF0F766E);
-            }
-        }
-        return Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-                const Text(
-                    'Pemasukan Bulan Ini',
-                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w400, color: Color(0xFF64748B), letterSpacing: 0.5),
-                ),
-                const SizedBox(height: 6),
-                FittedBox(
-                    fit: BoxFit.scaleDown,
-                    alignment: Alignment.centerLeft,
-                    child: Text(
-                        _formatRupiah(thisMonth),
-                        style: const TextStyle(fontSize: 44, fontWeight: FontWeight.w500, color: Color(0xFF0F766E), letterSpacing: -1.0),
-                    ),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                    trendText,
-                    style: TextStyle(fontSize: 15, color: trendColor, fontWeight: FontWeight.w500),
-                ),
-            ],
-        );
-    }
-
-    Widget _buildSimpleProgressOccupancy([int total = 0, int occupied = 0]) {
-        final int kosong = total - occupied;
-        final double pct = total > 0 ? occupied / total : 0.0;
-        final int pctInt = (pct * 100).round();
-        return Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-                Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                        Text(
-                            'Kamar Terisi ($pctInt%)',
-                            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w400, color: Color(0xFF0F172A)),
-                        ),
-                        Text(
-                            '$occupied / $total Unit',
-                            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w400, color: Color(0xFF0F766E)),
-                        ),
-                    ],
-                ),
-                const SizedBox(height: 12),
-                ClipRRect(
-                    borderRadius: BorderRadius.circular(6),
-                    child: LinearProgressIndicator(
-                        value: pct,
-                        backgroundColor: const Color(0xFFF1F5F9),
-                        valueColor: const AlwaysStoppedAnimation<Color>(Color(0xFF0F766E)),
-                        minHeight: 10,
-                    ),
-                ),
-                const SizedBox(height: 10),
-                Text(
-                    total == 0
-                        ? 'Belum ada kamar terdaftar.'
-                        : (kosong > 0
-                            ? 'Tersisa $kosong unit kamar kosong yang siap disewakan.'
-                            : 'Semua kamar sudah terisi.'),
-                    style: const TextStyle(fontSize: 14, color: Color(0xFF64748B), fontWeight: FontWeight.w400),
-                ),
-            ],
-        );
-    }
-
-    Widget _buildJumboActionButtons(BuildContext context) {
-        return Row(
-            children: [
-                Expanded(child: _buildLargeActionTile(Icons.add_box_rounded, 'Catat Kas', const Color(0xFF0F766E), () {})),
-                const SizedBox(width: 14),
-                Expanded(child: _buildLargeActionTile(Icons.check_circle_rounded, 'Verifikasi', const Color(0xFF1E293B), () {
-                    Navigator.push(
-                        context,
-                        MaterialPageRoute(builder: (context) => const PembayaranPage()),
-                    );
-                })),
-            ],
-        );
-    }
-
-    Widget _buildLargeActionTile(IconData icon, String label, Color color, VoidCallback onTap) {
-        return ElevatedButton(
-            onPressed: onTap,
-            style: ElevatedButton.styleFrom(
-                backgroundColor: color,
-                foregroundColor: Colors.white,
-                elevation: 0,
-                padding: const EdgeInsets.symmetric(vertical: 20),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-            ),
-            child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
+            child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                    Icon(icon, size: 22, color: Colors.white),
-                    const SizedBox(width: 10),
-                    Flexible(
+                    Text(_greeting(),
+                        style: TextStyle(fontSize: 13, color: Colors.white.withValues(alpha: 0.85))),
+                    const SizedBox(height: 2),
+                    Text(
+                        propertyName.isEmpty ? 'Kos Anda' : propertyName,
+                        style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: Colors.white, letterSpacing: -0.2),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                    ),
+                    const SizedBox(height: 20),
+                    Text('Pemasukan bulan ini',
+                        style: TextStyle(fontSize: 12, color: Colors.white.withValues(alpha: 0.7))),
+                    const SizedBox(height: 4),
+                    FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
                         child: Text(
-                            label,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w500, letterSpacing: 0.3),
+                            formatRupiah(thisMonth),
+                            style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w700, color: Colors.white, letterSpacing: -0.5),
                         ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(trend, style: TextStyle(fontSize: 12, color: trendColor)),
+                ],
+            ),
+        );
+    }
+
+    Widget _occupancyCard(int total, int occupied) {
+        final kosong = total - occupied;
+        final pct = total > 0 ? occupied / total : 0.0;
+        return _card(
+            child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                    Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                            const Text('Kamar terisi',
+                                style: TextStyle(fontSize: 13, color: _textMuted)),
+                            Text('$occupied dari $total unit',
+                                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: _text)),
+                        ],
+                    ),
+                    const SizedBox(height: 10),
+                    ClipRRect(
+                        borderRadius: BorderRadius.circular(4),
+                        child: LinearProgressIndicator(
+                            value: pct,
+                            backgroundColor: const Color(0xFFF3F4F6),
+                            valueColor: const AlwaysStoppedAnimation<Color>(_teal),
+                            minHeight: 6,
+                        ),
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                        total == 0
+                            ? 'Belum ada kamar terdaftar.'
+                            : (kosong > 0
+                                ? '$kosong kamar kosong siap disewakan.'
+                                : 'Semua kamar terisi.'),
+                        style: const TextStyle(fontSize: 12, color: _textMuted),
                     ),
                 ],
             ),
         );
     }
 
-    Widget _buildCleanActivityLog([List<Map<String, String>>? items]) {
-        final logs = items ?? <Map<String, String>>[];
-        return Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+    Widget _actions(BuildContext context) {
+        return Row(
             children: [
-                const Text(
-                    'Aktivitas Terbaru',
-                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.w400, color: Color(0xFF0F172A)),
-                ),
-                const SizedBox(height: 16),
-                if (logs.isEmpty)
-                    const Padding(
-                        padding: EdgeInsets.symmetric(vertical: 8),
-                        child: Text(
-                            'Belum ada aktivitas pembayaran.',
-                            style: TextStyle(fontSize: 14, color: Color(0xFF64748B), fontWeight: FontWeight.w400),
+                Expanded(
+                    child: OutlinedButton.icon(
+                        onPressed: () => Navigator.push(context, MaterialPageRoute(
+                            builder: (_) => const CatatPembayaranPage(kamar: {}))),
+                        icon: const Icon(Icons.add_rounded, size: 18),
+                        label: const Text('Catat pembayaran'),
+                        style: OutlinedButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(vertical: 14),
+                            foregroundColor: _teal,
+                            side: const BorderSide(color: Color(0xFFCCFBF1)),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                            textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
                         ),
-                    )
-                else
-                    ListView.separated(
-                        shrinkWrap: true,
-                        physics: const NeverScrollableScrollPhysics(),
-                        itemCount: logs.length,
-                        separatorBuilder: (context, index) => const Divider(height: 28, color: Color(0xFFF1F5F9)),
-                        itemBuilder: (context, index) {
-                            final item = logs[index];
+                    ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                    child: ElevatedButton.icon(
+                        onPressed: () => Navigator.push(context, MaterialPageRoute(
+                            builder: (_) => const PembayaranPage())),
+                        icon: const Icon(Icons.verified_outlined, size: 18),
+                        label: const Text('Verifikasi'),
+                        style: ElevatedButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(vertical: 14),
+                            backgroundColor: _teal,
+                            foregroundColor: Colors.white,
+                            elevation: 0,
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                            textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                        ),
+                    ),
+                ),
+            ],
+        );
+    }
+
+    Widget _activityCard(List<Map<String, String>> items) {
+        return _card(
+            child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                    const Text('Aktivitas terbaru',
+                        style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: _text)),
+                    const SizedBox(height: 12),
+                    if (items.isEmpty)
+                        const Padding(
+                            padding: EdgeInsets.symmetric(vertical: 8),
+                            child: Text('Belum ada aktivitas.',
+                                style: TextStyle(fontSize: 13, color: _textMuted)),
+                        )
+                    else
+                        ...items.asMap().entries.map((entry) {
+                            final i = entry.key;
+                            final item = entry.value;
                             final isPlus = (item['val'] ?? '').startsWith('+');
-                            return Row(
+                            return Column(
                                 children: [
-                                    Expanded(
-                                        child: Column(
-                                            crossAxisAlignment: CrossAxisAlignment.start,
-                                            children: [
-                                                Text(
-                                                    item['unit'] ?? '',
-                                                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w400, color: Color(0xFF0F172A)),
-                                                ),
-                                                const SizedBox(height: 4),
-                                                Text(
-                                                    '${item['action'] ?? ''} • ${item['time'] ?? ''}',
-                                                    style: const TextStyle(fontSize: 14, color: Color(0xFF64748B), fontWeight: FontWeight.w400),
-                                                ),
-                                            ],
+                                    if (i > 0)
+                                        const Padding(
+                                            padding: EdgeInsets.symmetric(vertical: 10),
+                                            child: Divider(height: 1, color: _border),
                                         ),
-                                    ),
-                                    Text(
-                                        item['val'] ?? '',
-                                        style: TextStyle(
-                                            fontSize: 16,
-                                            fontWeight: FontWeight.w500,
-                                            color: isPlus ? const Color(0xFF0F766E) : const Color(0xFF0F172A),
-                                        ),
+                                    Row(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                            Expanded(
+                                                child: Column(
+                                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                                    children: [
+                                                        Text(item['unit'] ?? '-',
+                                                            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: _textBody),
+                                                            maxLines: 1,
+                                                            overflow: TextOverflow.ellipsis),
+                                                        const SizedBox(height: 2),
+                                                        Text('${item['action'] ?? ''} · ${item['time'] ?? ''}',
+                                                            style: const TextStyle(fontSize: 12, color: _textMuted),
+                                                            maxLines: 1,
+                                                            overflow: TextOverflow.ellipsis),
+                                                    ],
+                                                ),
+                                            ),
+                                            const SizedBox(width: 12),
+                                            Text(item['val'] ?? '',
+                                                style: TextStyle(
+                                                    fontSize: 14,
+                                                    fontWeight: FontWeight.w600,
+                                                    color: isPlus ? _teal : _textBody,
+                                                )),
+                                        ],
                                     ),
                                 ],
                             );
-                        },
-                    ),
-            ],
+                        }),
+                ],
+            ),
+        );
+    }
+
+    Widget _card({required Widget child}) {
+        return Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(18),
+            decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: _border),
+            ),
+            child: child,
         );
     }
 }
