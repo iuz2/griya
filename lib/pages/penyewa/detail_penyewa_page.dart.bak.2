@@ -1,4 +1,3 @@
-import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -24,8 +23,7 @@ class DetailPenyewaPage extends StatefulWidget {
 
 class _DetailPenyewaPageState extends State<DetailPenyewaPage> {
     final _formKey = GlobalKey<FormState>();
-    late bool _currentReadOnly;
-    late bool _currentEditMode;
+    late bool _isViewMode;
     bool _isSaving = false;
 
     final Color _teal = const Color(0xFF0F766E);
@@ -57,8 +55,7 @@ class _DetailPenyewaPageState extends State<DetailPenyewaPage> {
     @override
     void initState() {
         super.initState();
-        _currentReadOnly = widget.isReadOnly;
-        _currentEditMode = widget.isEditMode;
+        _isViewMode = widget.isReadOnly;
         _populate();
     }
 
@@ -93,7 +90,6 @@ class _DetailPenyewaPageState extends State<DetailPenyewaPage> {
     }
 
     Future<void> _pickTanggal() async {
-        if (_currentReadOnly) return;
         final picked = await showDatePicker(
             context: context,
             initialDate: DateTime.now(),
@@ -107,7 +103,6 @@ class _DetailPenyewaPageState extends State<DetailPenyewaPage> {
     }
 
     Future<void> _pickImage(ImageSource source) async {
-        if (_currentReadOnly) return;
         try {
             final picked = await _picker.pickImage(
                 source: source,
@@ -125,7 +120,6 @@ class _DetailPenyewaPageState extends State<DetailPenyewaPage> {
     }
 
     void _showImageSource() {
-        if (_currentReadOnly) return;
         showModalBottomSheet(
             context: context,
             backgroundColor: Colors.white,
@@ -183,11 +177,11 @@ class _DetailPenyewaPageState extends State<DetailPenyewaPage> {
         );
     }
 
+    void _enterEditMode() {
+        setState(() => _isViewMode = false);
+    }
+
     Future<void> _handleSave() async {
-        if (_currentReadOnly) {
-            setState(() { _currentReadOnly = false; _currentEditMode = true; });
-            return;
-        }
         if (!_formKey.currentState!.validate() || _selectedKamarId == null) {
             _snack('Lengkapi seluruh kolom wajib', _error);
             return;
@@ -267,14 +261,13 @@ class _DetailPenyewaPageState extends State<DetailPenyewaPage> {
     }
 
     String _title() {
-        if (_currentReadOnly) return 'Detail Penyewa';
-        if (_currentEditMode) return 'Edit Penyewa';
-        return 'Tambah Penyewa';
+        if (widget.penyewa == null) return 'Tambah Penyewa';
+        if (_isViewMode) return 'Detail Penyewa';
+        return 'Edit Penyewa';
     }
 
     @override
     Widget build(BuildContext context) {
-        final roomsQuery = FirebaseDatabase.instance.ref().child('users_data/$_uid/rooms');
         return Scaffold(
             backgroundColor: const Color(0xFFECEFF1),
             appBar: AppBar(
@@ -289,73 +282,311 @@ class _DetailPenyewaPageState extends State<DetailPenyewaPage> {
                 centerTitle: true,
             ),
             body: SafeArea(
-                child: StreamBuilder<DatabaseEvent>(
-                    stream: roomsQuery.onValue,
-                    builder: (context, snap) {
-                        _rebuildRoomList(snap);
-                        return Column(
-                            children: [
-                                Expanded(
-                                    child: Form(
-                                        key: _formKey,
-                                        child: ListView(
-                                            padding: const EdgeInsets.all(16),
-                                            physics: const BouncingScrollPhysics(),
-                                            children: [
-                                                _card(
-                                                    title: 'Data Penyewa',
-                                                    children: [
-                                                        _field(_nama, 'Nama lengkap', 'Sesuai KTP', required: true,
-                                                            validator: (v) => (v == null || v.trim().isEmpty) ? 'Wajib diisi' : null),
-                                                        _gap(),
-                                                        _field(_wa, 'Nomor WhatsApp', '08xxxxxxxxxx', required: true,
-                                                            keyboard: TextInputType.phone,
-                                                            formatters: [FilteringTextInputFormatter.digitsOnly],
-                                                            validator: (v) => (v == null || v.trim().isEmpty) ? 'Wajib diisi' : null),
-                                                        _gap(),
-                                                        _field(_alamat, 'Alamat asal (KTP)', 'Alamat lengkap'),
-                                                    ],
-                                                ),
-                                                _gap(),
-                                                _card(
-                                                    title: 'Hunian',
-                                                    children: [
-                                                        _dropdownRoom(),
-                                                        _gap(),
-                                                        _fieldTanggal(),
-                                                        _gap(),
-                                                        _field(_catatan, 'Catatan internal', 'Opsional'),
-                                                    ],
-                                                ),
-                                                _gap(),
-                                                _card(
-                                                    title: 'Kontak Darurat',
-                                                    subtitle: 'Opsional',
-                                                    children: [
-                                                        _field(_namaPj, 'Nama wali', 'Nama lengkap'),
-                                                        _gap(),
-                                                        _dropdownHubungan(),
-                                                        _gap(),
-                                                        _field(_waPj, 'WhatsApp wali', '08xxxxxxxxxx',
-                                                            keyboard: TextInputType.phone,
-                                                            formatters: [FilteringTextInputFormatter.digitsOnly]),
-                                                    ],
-                                                ),
-                                                _gap(),
-                                                _card(
-                                                    title: 'Foto KTP',
-                                                    subtitle: 'Opsional',
-                                                    children: [_ktpArea()],
-                                                ),
-                                            ],
-                                        ),
+                child: _isViewMode ? _buildViewMode() : _buildEditMode(),
+            ),
+        );
+    }
+
+    // ============================================================
+    // VIEW MODE — read-only, kartu info
+    // ============================================================
+    Widget _buildViewMode() {
+        final nama = _nama.text.trim();
+        final wa = _wa.text.trim();
+        final kamar = _selectedKamarName ?? '-';
+        return Column(
+            children: [
+                Expanded(
+                    child: ListView(
+                        padding: const EdgeInsets.all(16),
+                        physics: const BouncingScrollPhysics(),
+                        children: [
+                            _viewHeader(nama, wa, kamar),
+                            const SizedBox(height: 12),
+                            _viewCard('Data Diri', [
+                                _viewRow('Nama lengkap', nama),
+                                _viewRow('Nomor WhatsApp', wa.isEmpty ? '-' : wa),
+                                _viewRow('Alamat asal', _alamat.text.trim().isEmpty ? '-' : _alamat.text.trim()),
+                            ]),
+                            const SizedBox(height: 12),
+                            _viewCard('Hunian', [
+                                _viewRow('Kamar', kamar.isEmpty ? '-' : 'Kamar $kamar'),
+                                _viewRow('Tanggal masuk', _tanggalMasuk.text.trim().isEmpty ? '-' : _tanggalMasuk.text.trim()),
+                                if (_catatan.text.trim().isNotEmpty) _viewRow('Catatan', _catatan.text.trim()),
+                            ]),
+                            if (_namaPj.text.trim().isNotEmpty || _waPj.text.trim().isNotEmpty || _selectedHubungan != null)
+                                Padding(
+                                    padding: const EdgeInsets.only(top: 12),
+                                    child: _viewCard('Kontak Darurat', [
+                                        _viewRow('Nama wali', _namaPj.text.trim().isEmpty ? '-' : _namaPj.text.trim()),
+                                        if (_selectedHubungan != null) _viewRow('Hubungan', _selectedHubungan!),
+                                        _viewRow('WhatsApp wali', _waPj.text.trim().isEmpty ? '-' : _waPj.text.trim()),
+                                    ]),
+                                ),
+                            const SizedBox(height: 12),
+                            _viewKtpCard(),
+                        ],
+                    ),
+                ),
+                _buildViewFooter(),
+            ],
+        );
+    }
+Widget _viewHeader(String nama, String wa, String kamar) {
+    final initial = nama.isEmpty ? '?' : nama.trim().substring(0, 1).toUpperCase();
+    return Container(
+        padding: const EdgeInsets.all(20),
+        decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: _border),
+        ),
+        child: Row(
+            children: [
+                Container(
+                    width: 56, height: 56,
+                    decoration: BoxDecoration(
+                        color: const Color(0xFFCCFBF1),
+                        borderRadius: BorderRadius.circular(12),
+                    ),
+                    alignment: Alignment.center,
+                    child: Text(initial, style: TextStyle(fontSize: 22, fontWeight: FontWeight.w600, color: _teal)),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                    child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                            Text(
+                                nama.isEmpty ? 'Tanpa Nama' : nama,
+                                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: _textPrimary),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                                'Kamar $kamar${wa.isEmpty ? '' : ' · $wa'}',
+                                style: TextStyle(fontSize: 14, color: _textMuted),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                            ),
+                        ],
+                    ),
+                ),
+            ],
+        ),
+    );
+}
+Widget _viewCard(String title, List<Widget> rows) {
+    return Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(20),
+        decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: _border),
+        ),
+        child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+                Text(title, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500, color: _textPrimary)),
+                const SizedBox(height: 16),
+                ...rows,
+            ],
+        ),
+    );
+}
+
+Widget _viewRow(String label, String value) {
+    return Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+                SizedBox(
+                    width: 120,
+                    child: Text(label, style: TextStyle(fontSize: 14, color: _textMuted)),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                    child: Text(value, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: _textBody)),
+                ),
+            ],
+        ),
+    );
+}
+
+    Widget _viewKtpCard() {
+        final hasImage = _ktpUrl.isNotEmpty;
+        return Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: _border),
+            ),
+            child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                    Text('Foto KTP', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: _textMuted, letterSpacing: 0.3)),
+                    const SizedBox(height: 12),
+                    if (hasImage)
+                        GestureDetector(
+                            onTap: _showKtpFullscreen,
+                            child: ClipRRect(
+                                borderRadius: BorderRadius.circular(10),
+                                child: AspectRatio(
+                                    aspectRatio: 3 / 2,
+                                    child: Image.network(
+                                        _ktpUrl,
+                                        fit: BoxFit.cover,
+                                        loadingBuilder: (_, c, p) => p == null ? c : const Center(child: CircularProgressIndicator()),
+                                        errorBuilder: (_, __, ___) => const Center(child: Icon(Icons.broken_image_outlined, size: 32, color: Color(0xFF94A3B8))),
                                     ),
                                 ),
-                                _footer(),
-                            ],
-                        );
-                    },
+                            ),
+                        )
+                    else
+                        Container(
+                            width: double.infinity,
+                            height: 100,
+                            decoration: BoxDecoration(
+                                color: const Color(0xFFF9FAFB),
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(color: _border),
+                            ),
+                            alignment: Alignment.center,
+                            child: Text('Belum ada foto KTP', style: TextStyle(fontSize: 13, color: _textMuted)),
+                        ),
+                ],
+            ),
+        );
+    }
+
+    Widget _buildViewFooter() {
+        return Container(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+            decoration: BoxDecoration(
+                color: Colors.white,
+                border: Border(top: BorderSide(color: _border)),
+            ),
+            child: SizedBox(
+                width: double.infinity,
+                child: ElevatedButton(
+                    onPressed: _enterEditMode,
+                    style: ElevatedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                        backgroundColor: _teal,
+                        foregroundColor: Colors.white,
+                        elevation: 0,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                    ),
+                    child: const Text('Edit Data', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
                 ),
+            ),
+        );
+    }
+
+    // ============================================================
+    // EDIT MODE — form
+    // ============================================================
+    Widget _buildEditMode() {
+        final roomsQuery = FirebaseDatabase.instance.ref().child('users_data/$_uid/rooms');
+        return StreamBuilder<DatabaseEvent>(
+            stream: roomsQuery.onValue,
+            builder: (context, snap) {
+                _rebuildRoomList(snap);
+                return Column(
+                    children: [
+                        Expanded(
+                            child: Form(
+                                key: _formKey,
+                                child: ListView(
+                                    padding: const EdgeInsets.all(16),
+                                    physics: const BouncingScrollPhysics(),
+                                    children: [
+                                        _card(title: 'Data Penyewa', children: [
+                                            _field(_nama, 'Nama lengkap', 'Sesuai KTP', required: true,
+                                                validator: (v) => (v == null || v.trim().isEmpty) ? 'Wajib diisi' : null),
+                                            _gap(),
+                                            _field(_wa, 'Nomor WhatsApp', '08xxxxxxxxxx', required: true,
+                                                keyboard: TextInputType.phone,
+                                                formatters: [FilteringTextInputFormatter.digitsOnly],
+                                                validator: (v) => (v == null || v.trim().isEmpty) ? 'Wajib diisi' : null),
+                                            _gap(),
+                                            _field(_alamat, 'Alamat asal (KTP)', 'Alamat lengkap'),
+                                        ]),
+                                        _gap(),
+                                        _card(title: 'Hunian', children: [
+                                            _dropdownRoom(),
+                                            _gap(),
+                                            _fieldTanggal(),
+                                            _gap(),
+                                            _field(_catatan, 'Catatan internal', 'Opsional'),
+                                        ]),
+                                        _gap(),
+                                        _card(title: 'Kontak Darurat', subtitle: 'Opsional', children: [
+                                            _field(_namaPj, 'Nama wali', 'Nama lengkap'),
+                                            _gap(),
+                                            _dropdownHubungan(),
+                                            _gap(),
+                                            _field(_waPj, 'WhatsApp wali', '08xxxxxxxxxx',
+                                                keyboard: TextInputType.phone,
+                                                formatters: [FilteringTextInputFormatter.digitsOnly]),
+                                        ]),
+                                        _gap(),
+                                        _card(title: 'Foto KTP', subtitle: 'Opsional', children: [_ktpArea()]),
+                                    ],
+                                ),
+                            ),
+                        ),
+                        _buildEditFooter(),
+                    ],
+                );
+            },
+        );
+    }
+
+    Widget _buildEditFooter() {
+        return Container(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+            decoration: BoxDecoration(
+                color: Colors.white,
+                border: Border(top: BorderSide(color: _border)),
+            ),
+            child: Row(
+                children: [
+                    Expanded(
+                        child: OutlinedButton(
+                            onPressed: _isSaving ? null : () => Navigator.pop(context),
+                            style: OutlinedButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(vertical: 14),
+                                foregroundColor: _textBody,
+                                side: BorderSide(color: _border),
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                            ),
+                            child: const Text('Batal', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                        ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                        flex: 2,
+                        child: ElevatedButton(
+                            onPressed: _isSaving ? null : _handleSave,
+                            style: ElevatedButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(vertical: 14),
+                                backgroundColor: _teal,
+                                foregroundColor: Colors.white,
+                                elevation: 0,
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                            ),
+                            child: _isSaving
+                                ? const SizedBox(height: 18, width: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                                : const Text('Simpan', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                        ),
+                    ),
+                ],
             ),
         );
     }
@@ -421,7 +652,6 @@ class _DetailPenyewaPageState extends State<DetailPenyewaPage> {
                 const SizedBox(height: 6),
                 TextFormField(
                     controller: c,
-                    enabled: !_currentReadOnly,
                     keyboardType: keyboard,
                     inputFormatters: formatters,
                     validator: validator,
@@ -447,10 +677,9 @@ class _DetailPenyewaPageState extends State<DetailPenyewaPage> {
             hintStyle: TextStyle(fontSize: 14, color: _textMuted),
             isDense: true,
             contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-            filled: _currentReadOnly,
-            fillColor: const Color(0xFFF9FAFB),
+            filled: true,
+            fillColor: Colors.white,
             enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: _border)),
-            disabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: _border)),
             focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: _teal, width: 1.5)),
             errorBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: _error)),
             focusedErrorBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: _error, width: 1.5)),
@@ -484,13 +713,14 @@ class _DetailPenyewaPageState extends State<DetailPenyewaPage> {
                 _label('Kamar', required: true),
                 const SizedBox(height: 6),
                 DropdownButtonFormField<String>(
+                    // ignore: deprecated_member_use
                     value: _selectedKamarId,
                     isExpanded: true,
                     items: _liveRooms.map((r) => DropdownMenuItem<String>(
                         value: r['room_id'].toString(),
                         child: Text('Kamar ${r['room_name']}', style: TextStyle(fontSize: 14, color: _textBody), overflow: TextOverflow.ellipsis),
                     )).toList(),
-                    onChanged: _currentReadOnly ? null : (v) {
+                    onChanged: (v) {
                         if (v == null) return;
                         setState(() {
                             _selectedKamarId = v;
@@ -512,13 +742,14 @@ class _DetailPenyewaPageState extends State<DetailPenyewaPage> {
                 _label('Hubungan'),
                 const SizedBox(height: 6),
                 DropdownButtonFormField<String>(
+                    // ignore: deprecated_member_use
                     value: _selectedHubungan,
                     isExpanded: true,
                     items: _hubunganList.map((h) => DropdownMenuItem<String>(
                         value: h,
                         child: Text(h, style: TextStyle(fontSize: 14, color: _textBody)),
                     )).toList(),
-                    onChanged: _currentReadOnly ? null : (v) => setState(() => _selectedHubungan = v),
+                    onChanged: (v) => setState(() => _selectedHubungan = v),
                     icon: Icon(Icons.keyboard_arrow_down_rounded, color: _textMuted, size: 20),
                     decoration: _inputDeco('Pilih hubungan'),
                 ),
@@ -530,7 +761,7 @@ class _DetailPenyewaPageState extends State<DetailPenyewaPage> {
         final hasImage = _pickedImageBytes != null || _ktpUrl.isNotEmpty;
         if (!hasImage) {
             return GestureDetector(
-                onTap: _currentReadOnly ? null : _showImageSource,
+                onTap: _showImageSource,
                 child: Container(
                     width: double.infinity,
                     height: 140,
@@ -544,8 +775,7 @@ class _DetailPenyewaPageState extends State<DetailPenyewaPage> {
                         children: [
                             Icon(Icons.add_photo_alternate_outlined, size: 32, color: _textMuted),
                             const SizedBox(height: 8),
-                            Text(_currentReadOnly ? 'Belum ada foto' : 'Ketuk untuk tambah foto KTP',
-                                style: TextStyle(fontSize: 13, color: _textMuted)),
+                            Text('Ketuk untuk tambah foto KTP', style: TextStyle(fontSize: 13, color: _textMuted)),
                         ],
                     ),
                 ),
@@ -572,65 +802,19 @@ class _DetailPenyewaPageState extends State<DetailPenyewaPage> {
                         ),
                     ),
                 ),
-                if (!_currentReadOnly) ...[
-                    const SizedBox(height: 8),
-                    OutlinedButton.icon(
-                        onPressed: _showImageSource,
-                        icon: const Icon(Icons.refresh, size: 16),
-                        label: const Text('Ganti foto', style: TextStyle(fontSize: 13)),
-                        style: OutlinedButton.styleFrom(
-                            foregroundColor: _textBody,
-                            side: BorderSide(color: _border),
-                            padding: const EdgeInsets.symmetric(vertical: 10),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                        ),
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                    onPressed: _showImageSource,
+                    icon: const Icon(Icons.refresh, size: 16),
+                    label: const Text('Ganti foto', style: TextStyle(fontSize: 13)),
+                    style: OutlinedButton.styleFrom(
+                        foregroundColor: _textBody,
+                        side: BorderSide(color: _border),
+                        padding: const EdgeInsets.symmetric(vertical: 10),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                     ),
-                ],
+                ),
             ],
-        );
-    }
-
-    Widget _footer() {
-        return Container(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-            decoration: BoxDecoration(
-                color: Colors.white,
-                border: Border(top: BorderSide(color: _border)),
-            ),
-            child: Row(
-                children: [
-                    Expanded(
-                        child: OutlinedButton(
-                            onPressed: () => Navigator.pop(context),
-                            style: OutlinedButton.styleFrom(
-                                padding: const EdgeInsets.symmetric(vertical: 14),
-                                foregroundColor: _textBody,
-                                side: BorderSide(color: _border),
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                            ),
-                            child: Text(_currentReadOnly ? 'Tutup' : 'Batal', style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
-                        ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                        flex: 2,
-                        child: ElevatedButton(
-                            onPressed: _isSaving ? null : _handleSave,
-                            style: ElevatedButton.styleFrom(
-                                padding: const EdgeInsets.symmetric(vertical: 14),
-                                backgroundColor: _teal,
-                                foregroundColor: Colors.white,
-                                elevation: 0,
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                            ),
-                            child: _isSaving
-                                ? const SizedBox(height: 18, width: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                                : Text(_currentReadOnly ? 'Edit Data' : 'Simpan',
-                                    style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
-                        ),
-                    ),
-                ],
-            ),
         );
     }
 }
