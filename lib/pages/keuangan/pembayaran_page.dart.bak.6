@@ -343,6 +343,58 @@ if (tenantId.isNotEmpty) {
         },
     );
 }
+void _showProofImage(String url) {
+    showDialog(
+        context: context,
+        builder: (ctx) {
+            return Dialog(
+                backgroundColor: Colors.black,
+                insetPadding: const EdgeInsets.all(8),
+                child: Stack(
+                    children: [
+                        InteractiveViewer(
+                            minScale: 1,
+                            maxScale: 5,
+                            child: Center(
+                                child: Image.network(
+                                    url,
+                                    fit: BoxFit.contain,
+                                    loadingBuilder: (context, child, progress) {
+                                        if (progress == null) return child;
+                                        return const SizedBox(
+                                            height: 200,
+                                            child: Center(
+                                                child: CircularProgressIndicator(color: Colors.white),
+                                            ),
+                                        );
+                                    },
+                                    errorBuilder: (context, error, stack) {
+                                        return const Padding(
+                                            padding: EdgeInsets.all(24),
+                                            child: Text(
+                                                'Gagal memuat gambar bukti.',
+                                                style: TextStyle(color: Colors.white),
+                                                textAlign: TextAlign.center,
+                                            ),
+                                        );
+                                    },
+                                ),
+                            ),
+                        ),
+                        Positioned(
+                            top: 8,
+                            right: 8,
+                            child: IconButton(
+                                icon: const Icon(Icons.close, color: Colors.white),
+                                onPressed: () => Navigator.pop(ctx),
+                            ),
+                        ),
+                    ],
+                ),
+            );
+        },
+    );
+}
 
 void _showDetailBottomSheet(Map<String, dynamic> data) {
         final String statusText = data['status'] ?? 'Pending';
@@ -355,14 +407,14 @@ void _showDetailBottomSheet(Map<String, dynamic> data) {
             backgroundColor: Colors.white,
             isScrollControlled: true,
             shape: const RoundedRectangleBorder(
-                borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+                borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
             ),
             builder: (context) {
                 return SafeArea(
                     child: Padding(
                         padding: EdgeInsets.only(
-                            left: 24, right: 24, top: 24,
-                            bottom: MediaQuery.of(context).viewInsets.bottom + 24
+                            left: 20, right: 20, top: 20,
+                            bottom: MediaQuery.of(context).viewInsets.bottom + 20
                         ),
                         child: SingleChildScrollView(
                             physics: const BouncingScrollPhysics(),
@@ -379,9 +431,9 @@ void _showDetailBottomSheet(Map<String, dynamic> data) {
                                                     children: [
                                                         Text(
                                                             data['penyewa'],
-                                                            style: TextStyle(fontSize: 20, fontWeight: FontWeight.w400, color: _textSlatePrimary, letterSpacing: -0.5),
+                                                            style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: _textSlatePrimary),
                                                         ),
-                                                        const SizedBox(height: 6),
+                                                        const SizedBox(height: 4),
                                                         Text(
                                                             data['kamar'],
                                                             style: TextStyle(fontSize: 15, fontWeight: FontWeight.w400, color: _textSlateMuted),
@@ -800,48 +852,44 @@ Widget _buildStatItem(String label, String value, Color color) {
 Widget _buildStatDivider() {
     return Container(height: 32, width: 1, color: const Color(0xFFE5E7EB));
 }
-
-    Widget _buildFilterChipsRow() {
-        final filters = ['Semua', 'Pending', 'Berhasil', 'Ditolak'];
-        return SizedBox(
-            height: 42,
-            child: ListView.builder(
-                scrollDirection: Axis.horizontal,
-                itemCount: filters.length,
-                itemBuilder: (context, index) {
-                    final filter = filters[index];
-                    final isActive = _selectedFilter == filter;
-                    return Padding(
-                        padding: const EdgeInsets.only(right: 10),
-                        child: Material(
-                            color: isActive ? _tealPrimary : Colors.white,
-                            borderRadius: BorderRadius.circular(12),
-                            child: InkWell(
-                                onTap: () => setState(() => _selectedFilter = filter),
-                                borderRadius: BorderRadius.circular(12),
-                                child: Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 18),
-                                    alignment: Alignment.center, 
-                                    decoration: BoxDecoration(
-                                        borderRadius: BorderRadius.circular(12),
-                                        border: Border.all(color: isActive ? _tealPrimary : _borderSlateLight, width: 1.2),
-                                    ),
+Widget _buildFilterChipsRow() {
+    final filters = ['Semua', 'Pending', 'Berhasil', 'Ditolak'];
+    return SizedBox(
+        height: 40,
+        child: ListView.builder(
+            scrollDirection: Axis.horizontal,
+            itemCount: filters.length,
+            itemBuilder: (context, index) {
+                final filter = filters[index];
+                final isActive = _selectedFilter == filter;
+                return Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: Material(
+                        color: isActive ? _tealPrimary : const Color(0xFFF3F4F6),
+                        borderRadius: BorderRadius.circular(20),
+                        child: InkWell(
+                            onTap: () => setState(() => _selectedFilter = filter),
+                            borderRadius: BorderRadius.circular(20),
+                            child: Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 16),
+                                child: Center(
                                     child: Text(
                                         filter,
                                         style: TextStyle(
-                                            fontSize: 14,
-                                            fontWeight: isActive ? FontWeight.bold : FontWeight.w400,
-                                            color: isActive ? Colors.white : const Color(0xFF475569),
+                                            fontSize: 13,
+                                            fontWeight: isActive ? FontWeight.w600 : FontWeight.w500,
+                                            color: isActive ? Colors.white : const Color(0xFF4B5563),
                                         ),
                                     ),
                                 ),
                             ),
                         ),
-                    );
-                },
-            ),
-        );
-    }
+                    ),
+                );
+            },
+        ),
+    );
+}
 
     Widget _buildPembayaranCard(Map<String, dynamic> item) {
         final String statusText = item['status'] ?? 'Pending';

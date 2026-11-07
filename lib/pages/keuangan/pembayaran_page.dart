@@ -7,6 +7,7 @@ import 'catat_pembayaran_page.dart';
 import '../../widgets/kwitansi_digital.dart';
 import '../../widgets/confirm_dialog.dart';
 import '../../utils/png_saver.dart';
+import '../../utils/payment_checker.dart';
 
 class PembayaranPage extends StatefulWidget {
     const PembayaranPage({Key? key}) : super(key: key);
@@ -125,28 +126,72 @@ void _updateStatusTransaksi(Map<String, dynamic> txData, String statusBaru) asyn
     );
     if (!confirmed) return;
     if (!mounted) return;
+final DatabaseReference rootRef = FirebaseDatabase.instance.ref();
+final String dbStatus = (statusBaru == 'Berhasil') ? 'verified' : 'rejected';
+final String roomId = (txData['room_id_raw'] ?? '').toString();
 
-        final DatabaseReference rootRef = FirebaseDatabase.instance.ref();
-        final String dbStatus = (statusBaru == 'Berhasil') ? 'verified' : 'rejected';
+String tenantId = '';
+String tenantName = '-';
+String roomName = '-';
+try {
+    final roomSnap = await rootRef.child('users_data/$_currentUid/rooms/$roomId').get();
+    if (roomSnap.exists && roomSnap.value is Map) {
+        final room = roomSnap.value as Map<dynamic, dynamic>;
+        tenantId = (room['active_tenant_id'] ?? '').toString();
+        tenantName = (room['tenant_name'] ?? '-').toString();
+        roomName = (room['room_name'] ?? '-').toString();
+    }
+} catch (e) {
+    debugPrint('lookup room error: $e');
+}
 
-        try {
-            await rootRef.child('users_data/$_currentUid/payments/$paymentId').update({
-                'amount': txData['nominal_raw'],
-                'payment_id': paymentId,
-                'payment_period': txData['tanggal'],
-                'room_id': txData['room_id_raw'],
-                'status': dbStatus,
-                'verified_at': ServerValue.timestamp,
-            });
+if (tenantId.isEmpty) {
+    _showSnackBar("Kamar belum punya penyewa aktif. Daftarkan penyewa terlebih dahulu.", _statusDitolak);
+    return;
+}
+if (!mounted) return;
+final String nominalStr = (txData['nominal_raw'] ?? 0).toString().replaceAll(RegExp(r'[^\d]'), '');
+final String periodStr = (txData['tanggal'] ?? '').toString();
 
-            if (txData['is_from_public'] == true && txData['property_id_raw'] != null) {
-                await rootRef.child('public_data/${txData['property_id_raw']}/incoming_payments/$paymentId').remove();
-            }
-            
-            _showSnackBar("Transaksi berhasil diverifikasi sebagai $statusBaru!", _statusBerhasil);
-        } catch (e) {
-            _showSnackBar("Gagal memproses verifikasi: ${e.toString()}", _statusDitolak);
-        }
+final conflictId = await findConflictingPayment(
+    uid: _currentUid,
+    roomId: roomId,
+    newPeriod: periodStr,
+);
+if (conflictId != null && conflictId != paymentId) {
+    if (!mounted) return;
+    _showSnackBar("Pembayaran periode ini sudah tercatat sebelumnya.", _statusDitolak);
+    return;
+}
+if (!mounted) return;
+
+try {
+    await rootRef.child('users_data/$_currentUid/payments/$paymentId').update({
+        'payment_id': paymentId,
+        'owner_id': _currentUid,
+        'tenant_id': tenantId,
+        'room_id': roomId,
+        'room_name': roomName,
+        'tenant_name': tenantName,
+        'amount': nominalStr,
+        'payment_period': (txData['tanggal'] ?? '').toString(),
+        'payment_method': (txData['metode'] ?? 'Tunai').toString(),
+        'proof_url': (txData['proof_url'] ?? '').toString(),
+        'status': dbStatus,
+        'verified_at': ServerValue.timestamp,
+        'verified_by': _currentUid,
+        'type': 'pemasukan',
+    });
+
+    if (txData['is_from_public'] == true && txData['property_id_raw'] != null) {
+        await rootRef.child('public_data/${txData['property_id_raw']}/incoming_payments/$paymentId').remove();
+    }
+
+    _showSnackBar("Transaksi berhasil diverifikasi sebagai $statusBaru!", _statusBerhasil);
+} catch (e) {
+    debugPrint('verify error: $e');
+    _showSnackBar("Gagal memproses verifikasi. Coba lagi.", _statusDitolak);
+}
     }
 void _arsipkanTransaksi(Map<String, dynamic> data) async {
     final String paymentId = data['payment_id'] ?? '';
@@ -165,19 +210,22 @@ void _arsipkanTransaksi(Map<String, dynamic> data) async {
         tone: ConfirmTone.danger,
     );
     if (!confirmed) return;
-
-    try {
-        await FirebaseDatabase.instance
-            .ref()
-            .child('users_data/$_currentUid/payments/$paymentId')
-            .update({
-                'is_archived': true,
-                'archived_at': ServerValue.timestamp,
-            });
-        _showSnackBar("Transaksi berhasil diarsipkan.", _statusBerhasil);
-    } catch (e) {
-        _showSnackBar("Gagal mengarsipkan transaksi.", _statusDitolak);
+try {
+    await FirebaseDatabase.instance
+        .ref()
+        .child('users_data/$_currentUid/payments/$paymentId')
+        .update({
+            'is_archived': true,
+            'archived_at': ServerValue.timestamp,
+        });
+    final roomId = (data['room_id_raw'] ?? '').toString();
+    if (roomId.isNotEmpty) {
+        await recalcLastPaidPeriod(uid: _currentUid, roomId: roomId);
     }
+    _showSnackBar("Transaksi berhasil diarsipkan.", _statusBerhasil);
+} catch (e) {
+    _showSnackBar("Gagal mengarsipkan transaksi.", _statusDitolak);
+}
 }
 
 void _showSnackBar(String message, Color bgColor) {

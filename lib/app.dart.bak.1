@@ -65,15 +65,28 @@ class _MainScreenState extends State<MainScreen> {
         KeuanganPage(),
         LainnyaPage(),
     ];
+@override
+void initState() {
+    super.initState();
+    final uid = FirebaseAuth.instance.currentUser?.uid ?? '';
+    _roomMirror = RoomMirrorService(uid: uid);
+    _roomMirror.initialize();
+}
 
-    void _onItemTapped(int index) {
-        setState(() {
-            _selectedIndex = index;
-        });
-    }
+@override
+void dispose() {
+    _roomMirror.dispose();
+    super.dispose();
+}
 
-    @override
-    Widget build(BuildContext context) {
+void _onItemTapped(int index) {
+    setState(() {
+        _selectedIndex = index;
+    });
+}
+
+@override
+Widget build(BuildContext context) {
         return Scaffold(
             body: IndexedStack(
                 index: _selectedIndex,

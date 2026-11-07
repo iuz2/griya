@@ -94,22 +94,26 @@ Widget build(BuildContext context) {
             ),
             bottomNavigationBar: Container(
                 decoration: const BoxDecoration(
-                    border: Border(top: BorderSide(color: Color(0xFFCFD8DC), width: 1)),
+                    color: Colors.white,
+                    border: Border(top: BorderSide(color: Color(0xFFE5E7EB), width: 1)),
                 ),
                 child: BottomNavigationBar(
                     currentIndex: _selectedIndex,
                     onTap: _onItemTapped,
                     backgroundColor: Colors.white,
                     selectedItemColor: const Color(0xFF0F766E),
-                    unselectedItemColor: const Color(0xFF94A3B8),
+                    unselectedItemColor: const Color(0xFF9CA3AF),
                     type: BottomNavigationBarType.fixed,
                     elevation: 0,
-                    selectedFontSize: 15,
-                    unselectedFontSize: 15,
-                    iconSize: 26,
+                    selectedFontSize: 12,
+                    unselectedFontSize: 12,
+                    selectedLabelStyle: const TextStyle(fontWeight: FontWeight.w600),
+                    unselectedLabelStyle: const TextStyle(fontWeight: FontWeight.w500),
+                    iconSize: 24,
                     items: const [
                         BottomNavigationBarItem(
-                            icon: Icon(Icons.grid_view_rounded),
+                            icon: Icon(Icons.grid_view_outlined),
+                            activeIcon: Icon(Icons.grid_view_rounded),
                             label: 'Beranda',
                         ),
                         BottomNavigationBarItem(
@@ -123,8 +127,8 @@ Widget build(BuildContext context) {
                             label: 'Keuangan',
                         ),
                         BottomNavigationBarItem(
-                            icon: Icon(Icons.face_outlined),
-                            activeIcon: Icon(Icons.face_rounded),
+                            icon: Icon(Icons.person_outline_rounded),
+                            activeIcon: Icon(Icons.person_rounded),
                             label: 'Lainnya',
                         ),
                     ],

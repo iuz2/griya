@@ -2,8 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_database/firebase_database.dart';
 import '../../utils/formatters.dart';
+import 'dart:async';
 import '../keuangan/pembayaran_page.dart';
 import '../keuangan/catat_pembayaran_page.dart';
+import '../../utils/payment_checker.dart';
 
 class BerandaPage extends StatefulWidget {
     const BerandaPage({super.key});
@@ -20,6 +22,33 @@ class _BerandaPageState extends State<BerandaPage> {
     static const Color _textMuted = Color(0xFF6B7280);
     static const Color _border = Color(0xFFE5E7EB);
     static const Color _bg = Color(0xFFECEFF1);
+
+    int _pendingCount = 0;
+    StreamSubscription<int>? _pendingSub;
+
+    @override
+    void initState() {
+        super.initState();
+        _bootstrapPending();
+    }
+
+    Future<void> _bootstrapPending() async {
+        final uid = FirebaseAuth.instance.currentUser?.uid ?? '';
+        if (uid.isEmpty) return;
+        final code = await fetchPublicCode(uid);
+        if (!mounted) return;
+        if (code.isEmpty) return;
+        _pendingSub?.cancel();
+        _pendingSub = watchPendingCount(code).listen((count) {
+            if (mounted) setState(() => _pendingCount = count);
+        });
+    }
+
+    @override
+    void dispose() {
+        _pendingSub?.cancel();
+        super.dispose();
+    }
 
     Future<void> _handleRefresh() async {
         await Future.delayed(const Duration(milliseconds: 300));
@@ -282,7 +311,7 @@ class _BerandaPageState extends State<BerandaPage> {
                         style: OutlinedButton.styleFrom(
                             padding: const EdgeInsets.symmetric(vertical: 14),
                             foregroundColor: _teal,
-                            side: const BorderSide(color: Color(0xFFCCFBF1)),
+                            side: const BorderSide(color: Color(0xFFE5E7EB)),
                             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                             textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
                         ),
@@ -290,18 +319,38 @@ class _BerandaPageState extends State<BerandaPage> {
                 ),
                 const SizedBox(width: 10),
                 Expanded(
-                    child: ElevatedButton.icon(
+                    child: ElevatedButton(
                         onPressed: () => Navigator.push(context, MaterialPageRoute(
                             builder: (_) => const PembayaranPage())),
-                        icon: const Icon(Icons.verified_outlined, size: 18),
-                        label: const Text('Verifikasi'),
                         style: ElevatedButton.styleFrom(
                             padding: const EdgeInsets.symmetric(vertical: 14),
                             backgroundColor: _teal,
                             foregroundColor: Colors.white,
                             elevation: 0,
                             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                            textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                        ),
+                        child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                                const Icon(Icons.verified_outlined, size: 18),
+                                const SizedBox(width: 6),
+                                const Text('Verifikasi',
+                                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                                if (_pendingCount > 0) ...[
+                                    const SizedBox(width: 6),
+                                    Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                                        decoration: BoxDecoration(
+                                            color: const Color(0xFFDC2626),
+                                            borderRadius: BorderRadius.circular(10),
+                                        ),
+                                        child: Text(
+                                            '$_pendingCount',
+                                            style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Colors.white),
+                                        ),
+                                    ),
+                                ],
+                            ],
                         ),
                     ),
                 ),
@@ -318,10 +367,18 @@ class _BerandaPageState extends State<BerandaPage> {
                         style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: _text)),
                     const SizedBox(height: 12),
                     if (items.isEmpty)
-                        const Padding(
-                            padding: EdgeInsets.symmetric(vertical: 8),
-                            child: Text('Belum ada aktivitas.',
-                                style: TextStyle(fontSize: 13, color: _textMuted)),
+                        Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 20),
+                            child: Center(
+                                child: Column(
+                                    children: [
+                                        Icon(Icons.receipt_long_outlined, size: 32, color: _textMuted.withValues(alpha: 0.5)),
+                                        const SizedBox(height: 8),
+                                        const Text('Belum ada aktivitas.',
+                                            style: TextStyle(fontSize: 13, color: _textMuted)),
+                                    ],
+                                ),
+                            ),
                         )
                     else
                         ...items.asMap().entries.map((entry) {

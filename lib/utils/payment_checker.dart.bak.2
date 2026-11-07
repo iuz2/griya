@@ -1,0 +1,55 @@
+import 'package:firebase_database/firebase_database.dart';
+import 'period.dart';
+
+/// Cek apakah ada payment `verified` (not archived) untuk `roomId` yang
+/// periodenya OVERLAP dengan `newPeriod`.
+///
+/// Return `paymentId` existing kalau ada konflik, atau `null` kalau aman.
+/// Dipakai sebelum mencatat/verifikasi payment baru, untuk mencegah
+/// double-entry dari web + app.
+///
+/// Contoh overlap:
+///   - existing "Oktober 2026 (3 Bulan)" vs new "November 2026" → KONFLIK
+///   - existing "Oktober 2026" vs new "Oktober 2026" → KONFLIK
+///   - existing "Oktober 2026" vs new "November 2026" → AMAN
+Future<String?> findConflictingPayment({
+    required String uid,
+    required String roomId,
+    required String newPeriod,
+}) async {
+    if (uid.isEmpty || roomId.isEmpty || newPeriod.isEmpty) return null;
+    final newStart = parsePeriodToAbsMonth(newPeriod);
+    if (newStart == 0) return null;
+    final newEnd = newStart + durationFromPeriod(newPeriod) - 1;
+
+    try {
+        final snap = await FirebaseDatabase.instance
+            .ref('users_data/$uid/payments')
+            .orderByChild('room_id')
+            .equalTo(roomId)
+            .get();
+        if (!snap.exists || snap.value == null) return null;
+
+        final map = snap.value as Map<dynamic, dynamic>;
+        String? conflict;
+        map.forEach((key, val) {
+            if (conflict != null) return;
+            if (val is! Map) return;
+            if (val['is_archived'] == true) return;
+            final status = (val['status'] ?? '').toString();
+            if (status != 'verified' && status != 'success') return;
+            final existingPeriod = (val['payment_period'] ?? '').toString();
+            if (existingPeriod.isEmpty) return;
+            final exStart = parsePeriodToAbsMonth(existingPeriod);
+            if (exStart == 0) return;
+            final exEnd = exStart + durationFromPeriod(existingPeriod) - 1;
+            // overlap: [newStart, newEnd] ∩ [exStart, exEnd] ≠ ∅
+            if (newStart <= exEnd && exStart <= newEnd) {
+                conflict = key.toString();
+            }
+        });
+        return conflict;
+    } catch (_) {
+        return null;
+    }
+}

@@ -1,20 +1,18 @@
 import 'dart:async';
-import 'dart:io';
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_database/firebase_database.dart';
-import 'package:firebase_storage/firebase_storage.dart';
 import 'package:image_picker/image_picker.dart';
+import '../../services/cloudinary_service.dart';
+import '../../utils/formatters.dart';
+import '../../utils/period.dart';
+import '../../utils/payment_checker.dart';
 
 class CatatPembayaranPage extends StatefulWidget {
     final Map<String, dynamic>? kamar;
 
-    const CatatPembayaranPage({
-        Key? key,
-        this.kamar,
-    }) : super(key: key);
+    const CatatPembayaranPage({super.key, this.kamar});
 
     @override
     State<CatatPembayaranPage> createState() => _CatatPembayaranPageState();
@@ -22,412 +20,418 @@ class CatatPembayaranPage extends StatefulWidget {
 
 class _CatatPembayaranPageState extends State<CatatPembayaranPage> {
     final _formKey = GlobalKey<FormState>();
-    bool _isLoading = false;
+    bool _isSaving = false;
 
     final TextEditingController _etPeriode = TextEditingController();
-    final TextEditingController _etBulan = TextEditingController(text: "1");
+    final TextEditingController _etBulan = TextEditingController(text: '1');
     final TextEditingController _etNominal = TextEditingController();
-
-    Map<String, dynamic>? _activeKamarBlueprint;
-    List<Map<String, dynamic>> _allDinamisRoomsList = [];
-    List<Map<String, dynamic>> _allRawTenantsList = []; 
-    String? _selectedRoomDropdownKey;
+Map<String, dynamic>? _activeKamar;
+Map<dynamic, dynamic> _roomsRawMap = {};
+List<Map<String, dynamic>> _occupiedRooms = [];
+    List<Map<String, dynamic>> _tenants = [];
+    String? _selectedRoomKey;
     String? _selectedMetode;
-    
-    // VARIABEL KUNCI UTAMA
-    String selected_tenant_id = "";
-    String selected_room_id = "";
-    File? _buktiFile;
-    Uint8List? _webImageBytes; 
+
+    String _selectedTenantId = '';
+    String _selectedRoomId = '';
+    Uint8List? _pickedBytes;
     final ImagePicker _picker = ImagePicker();
     StreamSubscription<DatabaseEvent>? _roomsSub;
     StreamSubscription<DatabaseEvent>? _tenantsSub;
 
-    // Kunci Konstanta Warna V4 Modern Teal
-    final Color _tealPrimary = const Color(0xFF0F766E);
-    final Color _textSlatePrimary = const Color(0xFF0F172A);
-    final Color _textSlateMuted = const Color(0xFF64748B);
-    final Color _borderSlateLight = const Color(0xFFCFD8DC);
-    final Color _errorColor = const Color(0xFFEF4444);
+    static const Color _teal = Color(0xFF0F766E);
+    static const Color _tealDeep = Color(0xFF115E59);
+    static const Color _text = Color(0xFF111827);
+    static const Color _textBody = Color(0xFF1F2937);
+    static const Color _textMuted = Color(0xFF6B7280);
+    static const Color _border = Color(0xFFE5E7EB);
+    static const Color _bg = Color(0xFFECEFF1);
+    static const Color _error = Color(0xFFDC2626);
 
-    final List<String> _listMetode = ["Cash / Tunai", "Transfer Bank", "E-Wallet"];
-    final List<String> _nmBulans = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"];
-    final String _currentUid = FirebaseAuth.instance.currentUser?.uid ?? '';
-    int _hargaKamarAsli = 0;
+    final List<String> _methods = ['Cash / Tunai', 'Transfer Bank', 'E-Wallet'];
+    final String _uid = FirebaseAuth.instance.currentUser?.uid ?? '';
+    int _roomPrice = 0;
 
     @override
     void initState() {
         super.initState();
-        final DateTime sekarang = DateTime.now();
-        _etPeriode.text = "${_nmBulans[sekarang.month - 1]} ${sekarang.year}";
-        
-        _loadPusatDataSistem();
+        final now = DateTime.now();
+        _etPeriode.text = '${namaBulan(now.month)} ${now.year}';
+        _bootstrap();
     }
 
-    void _loadPusatDataSistem() async {
+    @override
+    void dispose() {
+        _roomsSub?.cancel();
+        _tenantsSub?.cancel();
+        _etPeriode.dispose();
+        _etBulan.dispose();
+        _etNominal.dispose();
+        super.dispose();
+    }
+
+    Future<void> _bootstrap() async {
         try {
-            final DataSnapshot tenantsSnap = await FirebaseDatabase.instance.ref()
-                .child('users_data/$_currentUid/tenants').get();
-            
-            List<Map<String, dynamic>> tempTenants = [];
-            if (tenantsSnap.exists && tenantsSnap.value != null) {
-                final Map<dynamic, dynamic> tenantsMap = tenantsSnap.value as Map<dynamic, dynamic>;
-                tenantsMap.forEach((key, val) {
-                    final item = val as Map<dynamic, dynamic>;
-                    tempTenants.add({
+            await _loadTenantsSnapshot();
+            await _loadRoomsSnapshot();
+            _applyPresetFromWidget();
+            _listenRooms();
+            _listenTenants();
+        } catch (e) {
+            _snack('Gagal memuat data. Coba lagi.', _error);
+        }
+    }
+
+    Future<void> _loadTenantsSnapshot() async {
+        final snap = await FirebaseDatabase.instance
+            .ref('users_data/$_uid/tenants').get();
+        final temp = <Map<String, dynamic>>[];
+        if (snap.exists && snap.value is Map) {
+            (snap.value as Map<dynamic, dynamic>).forEach((key, val) {
+                if (val is! Map) return;
+                temp.add({
+                    'tenant_id': key.toString(),
+                    'room_id': val['room_id']?.toString() ?? '',
+                    'tenant_name': val['tenant_name']?.toString() ?? val['name']?.toString() ?? '',
+                });
+            });
+        }
+        if (mounted) setState(() => _tenants = temp);
+    }
+
+    Future<void> _loadRoomsSnapshot() async {
+        final snap = await FirebaseDatabase.instance
+            .ref('users_data/$_uid/rooms').get();
+        _updateRoomsFromMap((snap.value as Map<dynamic, dynamic>?) ?? {});
+    }
+void _updateRoomsFromMap(Map<dynamic, dynamic> roomsMap) {
+    _roomsRawMap = roomsMap;
+    final temp = <Map<String, dynamic>>[];
+        roomsMap.forEach((key, val) {
+            if (val is! Map) return;
+            if (val['availability_status'] != 'occupied') return;
+            final rId = key.toString();
+            final matched = _tenants.firstWhere(
+                (t) => t['room_id'] == rId,
+                orElse: () => {'tenant_id': val['active_tenant_id']?.toString() ?? ''},
+            );
+            temp.add({
+                'room_id': rId,
+                'room_name': val['room_name']?.toString() ?? '-',
+                'tenant_name': val['tenant_name']?.toString() ?? 'Penyewa',
+                'tenant_id': matched['tenant_id']?.toString() ?? '',
+                'price': int.tryParse((val['price'] ?? 0).toString()) ?? 0,
+            });
+        });
+        temp.sort((a, b) => (a['room_name'] as String).compareTo(b['room_name'] as String));
+        if (mounted) setState(() => _occupiedRooms = temp);
+    }
+
+    void _applyPresetFromWidget() {
+        final k = widget.kamar;
+        if (k == null || k.isEmpty) return;
+        final targetId = k['room_id']?.toString() ?? '';
+        if (targetId.isEmpty) return;
+        final match = _occupiedRooms.firstWhere(
+            (r) => r['room_id'] == targetId,
+            orElse: () => {
+                'room_id': targetId,
+                'room_name': k['room_name']?.toString() ?? '-',
+                'tenant_name': k['tenant_name']?.toString() ?? '-',
+                'tenant_id': k['tenant_id']?.toString() ?? '',
+                'price': int.tryParse((k['price'] ?? 0).toString()) ?? 0,
+            },
+        );
+        setState(() {
+            _activeKamar = match;
+            _selectedRoomId = match['room_id']?.toString() ?? '';
+            _selectedTenantId = match['tenant_id']?.toString() ?? '';
+            _roomPrice = match['price'] as int? ?? 0;
+        });
+        _hitungNominal();
+        _loadNextPeriod(_selectedRoomId);
+    }
+
+    void _listenRooms() {
+        _roomsSub?.cancel();
+        _roomsSub = FirebaseDatabase.instance
+            .ref('users_data/$_uid/rooms')
+            .onValue
+            .listen((event) {
+                if (!mounted) return;
+                _updateRoomsFromMap((event.snapshot.value as Map<dynamic, dynamic>?) ?? {});
+            });
+    }
+
+    void _listenTenants() {
+        _tenantsSub?.cancel();
+        _tenantsSub = FirebaseDatabase.instance
+            .ref('users_data/$_uid/tenants')
+            .onValue
+            .listen((event) {
+                if (!mounted) return;
+                final raw = (event.snapshot.value as Map<dynamic, dynamic>?) ?? {};
+                final temp = <Map<String, dynamic>>[];
+                raw.forEach((key, val) {
+                    if (val is! Map) return;
+                    temp.add({
                         'tenant_id': key.toString(),
-                        'room_id': item['room_id']?.toString() ?? '',
-                        'tenant_name': item['tenant_name']?.toString() ?? item['name']?.toString() ?? '',
+                        'room_id': val['room_id']?.toString() ?? '',
+                        'tenant_name': val['tenant_name']?.toString() ?? val['name']?.toString() ?? '',
                     });
                 });
-            }
+                setState(() => _tenants = temp);
+                _refreshRoomsWithNewTenants();
+            });
+    }
+void _refreshRoomsWithNewTenants() {
+    if (_roomsRawMap.isEmpty) return;
+    _updateRoomsFromMap(_roomsRawMap);
+}
 
-            final DataSnapshot roomsSnap = await FirebaseDatabase.instance.ref()
-                .child('users_data/$_currentUid/rooms').get();
+    void _hitungNominal() {
+        final bulan = int.tryParse(_etBulan.text.trim()) ?? 1;
+        setState(() => _etNominal.text = (_roomPrice * bulan).toString());
+    }
 
-            List<Map<String, dynamic>> tempRooms = [];
-            if (roomsSnap.exists && roomsSnap.value != null) {
-                final Map<dynamic, dynamic> roomsMap = roomsSnap.value as Map<dynamic, dynamic>;
-                roomsMap.forEach((key, val) {
-                    final item = val as Map<dynamic, dynamic>;
-                    if (item['availability_status'] == 'occupied') {
-                        final String rId = key.toString();
-                        
-                        final matchedTenant = tempTenants.firstWhere(
-                            (t) => t['room_id'] == rId,
-                            orElse: () => {'tenant_id': item['active_tenant_id']?.toString() ?? item['tenant_id']?.toString() ?? ''},
-                        );
-
-                        tempRooms.add({
-                            'room_id': rId,
-                            'room_name': item['room_name']?.toString() ?? '-',
-                            'tenant_name': item['tenant_name']?.toString() ?? 'Penyewa Aktif',
-                            'tenant_id': matchedTenant['tenant_id'], 
-                            'price': item['price'] is int ? item['price'] : (int.tryParse(item['price']?.toString() ?? '0') ?? 0),
-                        });
-                    }
-                });
-            }
-
+    Future<void> _loadNextPeriod(String roomId) async {
+        if (roomId.isEmpty) return;
+        try {
+            final snap = await FirebaseDatabase.instance
+                .ref('users_data/$_uid/payments').get();
+            if (!snap.exists || snap.value == null) return;
+            final payments = snap.value as Map<dynamic, dynamic>;
+            int lastTs = 0;
+            String lastPeriod = '';
+            payments.forEach((_, val) {
+                if (val is! Map) return;
+                if (val['room_id']?.toString() != roomId) return;
+                if (val['is_archived'] == true) return;
+                final ts = int.tryParse(val['verified_at']?.toString() ?? val['timestamp']?.toString() ?? '0') ?? 0;
+                if (ts > lastTs) {
+                    lastTs = ts;
+                    lastPeriod = val['payment_period']?.toString() ?? '';
+                }
+            });
+            if (lastPeriod.isEmpty) return;
+            final abs = parsePeriodToAbsMonth(lastPeriod);
+            if (abs == 0) return;
+            final next = absMonthToDate(abs + 1);
             if (mounted) {
                 setState(() {
-                    _allRawTenantsList = tempTenants;
-                    _allDinamisRoomsList = tempRooms;
-
-                    if (widget.kamar != null && widget.kamar!.isNotEmpty) {
-                        final String currentRoomIdFromWidget = widget.kamar!['room_id']?.toString() ?? '';
-                        
-                        final matchingRoom = _allDinamisRoomsList.firstWhere(
-                            (r) => r['room_id'] == currentRoomIdFromWidget,
-                            orElse: () => Map<String, dynamic>.from(widget.kamar!),
-                        );
-
-                        _activeKamarBlueprint = matchingRoom;
-                        selected_room_id = matchingRoom['room_id']?.toString() ?? '';
-                        selected_tenant_id = matchingRoom['tenant_id']?.toString() ?? '';
-                        
-                        final dynamic rawPrice = matchingRoom['price'] ?? widget.kamar!['room_price'] ?? 0;
-                        _hargaKamarAsli = rawPrice is int ? rawPrice : (int.tryParse(rawPrice.toString().replaceAll(RegExp(r'[^\d]'), '')) ?? 0);
-                        
-                        _hitungNominalOtomatis();
-                    }
+                    _etPeriode.text = '${namaBulan(next.month)} ${next.year}';
+                    _etBulan.text = '1';
                 });
+                _hitungNominal();
             }
-        } catch (e) {
-            _showSnackBar("Gagal memuat konfigurasi relasi database: $e", _errorColor);
-        }
-_listenRoomsRealtimeUpdate();
-_listenTenantsRealtimeUpdate();
-}
-
-@override
-void dispose() {
-_roomsSub?.cancel();
-_tenantsSub?.cancel();
-super.dispose();
-}
-void _listenRoomsRealtimeUpdate() {
-    _roomsSub?.cancel();
-    _roomsSub = FirebaseDatabase.instance.ref()
-        .child('users_data/$_currentUid/rooms')
-        .onValue.listen((event) {
-            if (event.snapshot.value != null && mounted) {
-                final Map<dynamic, dynamic> roomsMap = event.snapshot.value as Map<dynamic, dynamic>;
-                List<Map<String, dynamic>> tempRooms = [];
-
-                roomsMap.forEach((key, val) {
-                    final item = val as Map<dynamic, dynamic>;
-                    if (item['availability_status'] == 'occupied') {
-                        final String rId = key.toString();
-                        final matchedTenant = _allRawTenantsList.firstWhere(
-                            (t) => t['room_id'] == rId,
-                            orElse: () => {'tenant_id': ''},
-                        );
-
-                        tempRooms.add({
-                            'room_id': rId,
-                            'room_name': item['room_name']?.toString() ?? '-',
-                            'tenant_name': item['tenant_name']?.toString() ?? 'Penyewa Aktif',
-                            'tenant_id': matchedTenant['tenant_id']!.isNotEmpty ? matchedTenant['tenant_id'] : (item['active_tenant_id']?.toString() ?? ''),
-                            'price': item['price'] is int ? item['price'] : (int.tryParse(item['price']?.toString() ?? '0') ?? 0),
-                        });
-                    }
-                });
-
-                setState(() {
-                    _allDinamisRoomsList = tempRooms;
-                });
-            }
-        });
-}
-
-void _listenTenantsRealtimeUpdate() {
-    _tenantsSub?.cancel();
-    _tenantsSub = FirebaseDatabase.instance.ref()
-        .child('users_data/$_currentUid/tenants')
-        .onValue.listen((event) {
-            if (event.snapshot.value != null && mounted) {
-                final Map<dynamic, dynamic> tenantsMap = event.snapshot.value as Map<dynamic, dynamic>;
-                List<Map<String, dynamic>> tempTenants = [];
-                tenantsMap.forEach((key, val) {
-                    final item = val as Map<dynamic, dynamic>;
-                    tempTenants.add({
-                        'tenant_id': key.toString(),
-                        'room_id': item['room_id']?.toString() ?? '',
-                        'tenant_name': item['tenant_name']?.toString() ?? item['name']?.toString() ?? '',
-                    });
-                });
-                setState(() {
-                    _allRawTenantsList = tempTenants;
-                });
-            }
-        });
-}
-
-    void _hitungNominalOtomatis() {
-        final int jumlahBulan = int.tryParse(_etBulan.text.trim()) ?? 1;
-        setState(() {
-            _etNominal.text = (_hargaKamarAsli * jumlahBulan).toString();
-        });
+        } catch (_) {}
     }
 
-    String _formatRupiah(dynamic nominal) {
-        final String raw = (nominal ?? 0).toString().replaceAll(RegExp(r'[^\d]'), '');
-        final int value = int.tryParse(raw) ?? 0;
-        final String formatted = value.toString().replaceAllMapped(
-            RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'), 
-            (Match m) => '${m[1]}.'
-        );
-        return 'Rp $formatted';
-    }
-
-    Future<void> _selectPeriodeDate(BuildContext context) async {
-        final DateTime? picked = await showDatePicker(
+    Future<void> _selectPeriode() async {
+        final picked = await showDatePicker(
             context: context,
             initialDate: DateTime.now(),
             firstDate: DateTime(2020),
             lastDate: DateTime(2030),
-            builder: (context, child) {
-                return Theme(
-                    data: Theme.of(context).copyWith(
-                        colorScheme: ColorScheme.light(
-                            primary: _tealPrimary,
-                            onPrimary: Colors.white,
-                            onSurface: _textSlatePrimary,
-                        ),
-                    ),
-                    child: child!,
-                );
-            },
+            locale: const Locale('id', 'ID'),
         );
-        if (picked != null) {
-            final int durasiBulan = int.tryParse(_etBulan.text.trim()) ?? 1;
+        if (picked == null) return;
+        final durasi = int.tryParse(_etBulan.text.trim()) ?? 1;
+        setState(() {
+            _etPeriode.text = '${namaBulan(picked.month)} ${picked.year}${durasi > 1 ? ' ($durasi Bulan)' : ''}';
+        });
+    }
+
+    void _onDurasiChanged(String val) {
+        final durasi = int.tryParse(val) ?? 1;
+        _hitungNominal();
+        if (_etPeriode.text.isNotEmpty) {
+            final base = _etPeriode.text.split(' (').first;
             setState(() {
-                _etPeriode.text = "${_nmBulans[picked.month - 1]} ${picked.year}" + (durasiBulan > 1 ? " ($durasiBulan Bulan)" : "");
+                _etPeriode.text = base + (durasi > 1 ? ' ($durasi Bulan)' : '');
             });
         }
     }
 
-    void _showImageSourceBottomSheet() {
+    Future<void> _pickImage(ImageSource source) async {
+        try {
+            final picked = await _picker.pickImage(
+                source: source,
+                imageQuality: 70,
+                maxWidth: 1280,
+                maxHeight: 1280,
+            );
+            if (picked == null) return;
+            final bytes = await picked.readAsBytes();
+            if (!mounted) return;
+            setState(() => _pickedBytes = bytes);
+        } catch (_) {
+            _snack('Gagal memproses foto', _error);
+        }
+    }
+
+    void _showImageSource() {
         showModalBottomSheet(
             context: context,
             backgroundColor: Colors.white,
-            shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
-            builder: (context) {
-                return SafeArea(
-                    child: Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 16),
-                        child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                                ListTile(
-                                    leading: Icon(Icons.camera_alt_outlined, color: _tealPrimary),
-                                    title: const Text('Ambil Lewat Kamera HP', style: TextStyle(fontSize: 15)),
-                                    onTap: () {
-                                        Navigator.pop(context);
-                                        _pickImage(ImageSource.camera);
-                                    },
-                                ),
-                                ListTile(
-                                    leading: Icon(Icons.photo_library_outlined, color: _tealPrimary),
-                                    title: const Text('Ambil Dari Galeri Foto', style: TextStyle(fontSize: 15)),
-                                    onTap: () {
-                                        Navigator.pop(context);
-                                        _pickImage(ImageSource.gallery);
-                                    },
-                                ),
-                            ],
+            shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(16))),
+            builder: (_) => SafeArea(
+                child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                        ListTile(
+                            leading: const Icon(Icons.camera_alt_outlined, color: _teal),
+                            title: const Text('Ambil dari Kamera'),
+                            onTap: () { Navigator.pop(context); _pickImage(ImageSource.camera); },
                         ),
-                    ),
-                );
-            },
+                        ListTile(
+                            leading: const Icon(Icons.photo_library_outlined, color: _teal),
+                            title: const Text('Pilih dari Galeri'),
+                            onTap: () { Navigator.pop(context); _pickImage(ImageSource.gallery); },
+                        ),
+                    ],
+                ),
+            ),
         );
     }
 
-    Future<void> _pickImage(ImageSource source) async {
+    Future<void> _handleSave() async {
+        if (!_formKey.currentState!.validate()) {
+            _snack('Lengkapi data pembayaran', _error);
+            return;
+        }
+        if (_selectedRoomId.isEmpty || _selectedTenantId.isEmpty) {
+            _snack('Kamar/penyewa belum dipilih', _error);
+            return;
+        }
+        final nominalStr = _etNominal.text.trim().replaceAll(RegExp(r'[^\d]'), '');
+        if (nominalStr.isEmpty || nominalStr == '0') {
+            _snack('Nominal tidak valid', _error);
+            return;
+        }
+
+        final conflictId = await findConflictingPayment(
+            uid: _uid,
+            roomId: _selectedRoomId,
+            newPeriod: _etPeriode.text.trim(),
+        );
+        if (conflictId != null) {
+            _snack('Pembayaran periode ini sudah tercatat sebelumnya.', _error);
+            return;
+        }
+
+        setState(() => _isSaving = true);
         try {
-            final XFile? pickedFile = await _picker.pickImage(source: source, imageQuality: 60);
-            if (pickedFile != null) {
-                final Uint8List bytes = await pickedFile.readAsBytes();
-                setState(() {
-                    _webImageBytes = bytes;
-                    _buktiFile = File(pickedFile.path);
-                });
-                _showSnackBar('Bukti transaksi berhasil dilampirkan', _tealPrimary);
-            }
-        } catch (e) {
-            _showSnackBar('Gagal mengambil gambar bukti transfer', _errorColor);
-        }
-    }
-// _showDebugPopupDialog dihapus (production cleanup)
-
-    void _handleSavePayment() async {
-        if (!_formKey.currentState!.validate() || _selectedMetode == null || _activeKamarBlueprint == null) {
-            _showSnackBar("Mohon lengkapi data nominal, metode, dan unit kamar secara valid!", _errorColor);
-            return;
-        }
-
-        final String nominalStr = _etNominal.text.trim().replaceAll(RegExp(r'[^\d]'), '');
-if (selected_room_id.isEmpty || selected_tenant_id.isEmpty || nominalStr.isEmpty || nominalStr == '0') {
-    _showSnackBar("Data unit atau nominal belum lengkap. Mohon periksa kembali formulir.", _errorColor);
-    return;
-}
-
-        setState(() => _isLoading = true);
-
-        final DatabaseReference dbRef = FirebaseDatabase.instance.ref();
-        final String? paymentId = dbRef.child('users_data/$_currentUid/payments').push().key;
-
-        if (paymentId == null) {
-            setState(() => _isLoading = false);
-            return;
-        }
-
-        String buktiStorageUrl = "";
-
-        if (_webImageBytes != null || _buktiFile != null) {
-            try {
-                final Reference storageRef = FirebaseStorage.instance
-                    .ref()
-                    .child('users_data/$_currentUid/payment_proofs/$paymentId.jpg');
-                
-                UploadTask uploadTask;
-                if (kIsWeb && _webImageBytes != null) {
-                    uploadTask = storageRef.putData(_webImageBytes!, SettableMetadata(contentType: 'image/jpeg'));
-                } else {
-                    uploadTask = storageRef.putFile(_buktiFile!);
+            String proofUrl = '';
+            if (_pickedBytes != null) {
+                final url = await CloudinaryService.uploadImage(
+                    _pickedBytes!,
+                    folder: 'griya/payment_proofs/$_uid',
+                    publicId: 'PAY_${DateTime.now().millisecondsSinceEpoch}',
+                );
+                if (url == null) {
+                    if (!mounted) return;
+                    setState(() => _isSaving = false);
+                    _snack('Gagal upload bukti. Coba lagi.', _error);
+                    return;
                 }
-                
-                final TaskSnapshot snapshot = await uploadTask;
-                buktiStorageUrl = await snapshot.ref.getDownloadURL();
-            } catch (e) {
-                _showSnackBar("Gagal mengunggah gambar bukti transfer: ${e.toString()}", _errorColor);
-                setState(() => _isLoading = false);
+                proofUrl = url;
+            }
+
+            final dbRef = FirebaseDatabase.instance.ref();
+            final paymentId = dbRef.child('users_data/$_uid/payments').push().key;
+            if (paymentId == null) {
+                if (!mounted) return;
+                setState(() => _isSaving = false);
                 return;
             }
-        }
 
-        final String stringTimestampSekarang = DateTime.now().millisecondsSinceEpoch.toString();
-        final String reqId = selected_tenant_id + "_" + _etPeriode.text.trim().replaceAll(RegExp(r'[^a-zA-Z0-9]'), '');
+            final ts = DateTime.now().millisecondsSinceEpoch.toString();
+            final reqId = '${_selectedTenantId}_${_etPeriode.text.trim().replaceAll(RegExp(r'[^a-zA-Z0-9]'), '')}';
 
-        final Map<String, dynamic> transaksionalPayload = {
-            'users_data/$_currentUid/payments/$paymentId': {
-                'payment_id': paymentId,
-                'client_request_id': reqId,
-                'owner_id': _currentUid,                    
-                'tenant_id': selected_tenant_id,                      
-                'room_id': selected_room_id,                          
-                'amount': nominalStr,                       
-                'payment_period': _etPeriode.text.trim(),   
-                'payment_method': _selectedMetode,
-                'status': 'verified',                       
-                'proof_url': buktiStorageUrl, 
-                'created_at': stringTimestampSekarang,       
-                'created_by': _currentUid,                  
-                'timestamp': stringTimestampSekarang,
-                'verified_at': stringTimestampSekarang,
-                'verified_by': _currentUid,
-                'room_name': _activeKamarBlueprint!['room_name'] ?? '-',
-                'tenant_name': _activeKamarBlueprint!['tenant_name'] ?? '-',
-                'type': 'pemasukan',
-            },
-            'users_data/$_currentUid/rooms/$selected_room_id/has_pending': false,
-            'users_data/$_currentUid/rooms/$selected_room_id/pending_amount': 0,
-            'users_data/$_currentUid/rooms/$selected_room_id/last_paid_period': _etPeriode.text.trim(),
-            'users_data/$_currentUid/rooms/$selected_room_id/active_tenant_id': selected_tenant_id,
-        };
+            await dbRef.update({
+                'users_data/$_uid/payments/$paymentId': {
+                    'payment_id': paymentId,
+                    'client_request_id': reqId,
+                    'owner_id': _uid,
+                    'tenant_id': _selectedTenantId,
+                    'room_id': _selectedRoomId,
+                    'amount': nominalStr,
+                    'payment_period': _etPeriode.text.trim(),
+                    'payment_method': _selectedMetode,
+                    'status': 'verified',
+                    'proof_url': proofUrl,
+                    'created_at': ts,
+                    'created_by': _uid,
+                    'timestamp': ts,
+                    'verified_at': ts,
+                    'verified_by': _uid,
+                    'room_name': _activeKamar?['room_name'] ?? '-',
+                    'tenant_name': _activeKamar?['tenant_name'] ?? '-',
+                    'type': 'pemasukan',
+                },
+                'users_data/$_uid/rooms/$_selectedRoomId/has_pending': false,
+                'users_data/$_uid/rooms/$_selectedRoomId/pending_amount': 0,
+                'users_data/$_uid/rooms/$_selectedRoomId/active_tenant_id': _selectedTenantId,
+                });
 
-        try {
-            await dbRef.update(transaksionalPayload);
-            _showSnackBar("🧾 Pembayaran kas berhasil dicatat langsung ke Buku Kas Internal!", _tealPrimary);
-            if (mounted) Navigator.pop(context);
-        } catch (e) {
-            _showSnackBar("Ditolak Validasi Aturan Server: ${e.toString()}", _errorColor);
-        } finally {
-            if (mounted) setState(() => _isLoading = false);
+                await recalcLastPaidPeriod(uid: _uid, roomId: _selectedRoomId);
+
+            if (!mounted) return;
+            _snack('Pembayaran berhasil dicatat', _teal);
+            Navigator.pop(context);
+        } catch (_) {
+            if (!mounted) return;
+            setState(() => _isSaving = false);
+            _snack('Gagal menyimpan. Coba lagi.', _error);
         }
     }
 
-    void _showSnackBar(String message, Color bgColor) {
+    void _snack(String msg, Color color) {
         ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(message), backgroundColor: bgColor),
+            SnackBar(content: Text(msg), backgroundColor: color),
         );
     }
 
     @override
     Widget build(BuildContext context) {
+        final hasPreset = widget.kamar != null && widget.kamar!.isNotEmpty;
+        final title = hasPreset ? 'Catat Pembayaran' : 'Pembayaran Baru';
+
         return Scaffold(
-            backgroundColor: const Color(0xFFECEFF1), 
+            backgroundColor: _bg,
             appBar: AppBar(
                 backgroundColor: Colors.white,
                 elevation: 0,
                 scrolledUnderElevation: 0,
                 leading: IconButton(
-                    icon: Icon(Icons.arrow_back_ios_new_rounded, color: _textSlatePrimary, size: 18),
+                    icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 18, color: _text),
                     onPressed: () => Navigator.pop(context),
                 ),
-                title: Text(
-                    widget.kamar != null && widget.kamar!.isNotEmpty ? "Catat Setoran Unit" : "Pencatatan Umum Kas",
-                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: _textSlatePrimary),
-                ),
+                title: Text(title, style: const TextStyle(color: _text, fontSize: 17, fontWeight: FontWeight.w600)),
                 centerTitle: true,
-                bottom: const PreferredSize(
-                    preferredSize: Size.fromHeight(1),
-                    child: Divider(height: 1, color: Color(0xFFF1F5F9)),
-                ),
             ),
-            body: Form(
-                key: _formKey,
-                child: SingleChildScrollView(
-                    physics: const BouncingScrollPhysics(),
-                    padding: const EdgeInsets.all(20.0), 
+            body: SafeArea(
+                child: Form(
+                    key: _formKey,
                     child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                            _buildFormCard(context),
-                            const SizedBox(height: 16),
-                            _buildHistorySection(),
-                            const SizedBox(height: 24),
+                            Expanded(
+                                child: ListView(
+                                    padding: const EdgeInsets.all(16),
+                                    physics: const BouncingScrollPhysics(),
+                                    children: [
+                                        _roomSelector(hasPreset),
+                                        const SizedBox(height: 14),
+                                        _detailsCard(),
+                                        const SizedBox(height: 14),
+                                        _proofCard(),
+                                        const SizedBox(height: 14),
+                                        _historyCard(),
+                                    ],
+                                ),
+                            ),
+                            _footer(),
                         ],
                     ),
                 ),
@@ -435,397 +439,329 @@ if (selected_room_id.isEmpty || selected_tenant_id.isEmpty || nominalStr.isEmpty
         );
     }
 
-    Widget _buildCardWrapper({required Widget child}) {
-        return Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(24.0), 
-            decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(24.0), 
-                border: Border.all(color: _borderSlateLight, width: 1.2),
-            ),
-            child: child,
-        );
-    }
-
-    Widget _buildFormCard(BuildContext context) {
-        return _buildCardWrapper(
-            child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                    _buildFieldLabel("Pilih Unit Kamar & Penghuni"),
-                    
-                    widget.kamar != null && widget.kamar!.isNotEmpty
-                        ? Container(
-                            width: double.infinity,
-                            margin: const EdgeInsets.only(bottom: 12.0),
-                            padding: const EdgeInsets.all(16.0),
+    Widget _roomSelector(bool hasPreset) {
+        if (hasPreset) {
+            return Container(
+                padding: const EdgeInsets.all(18),
+                decoration: BoxDecoration(
+                    gradient: const LinearGradient(
+                        colors: [_teal, _tealDeep],
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                    ),
+                    borderRadius: BorderRadius.circular(16),
+                ),
+                child: Row(
+                    children: [
+                        Container(
+                            width: 44, height: 44,
                             decoration: BoxDecoration(
-                                color: const Color(0xFFF8FAFC),
-                                borderRadius: BorderRadius.circular(12.0),
-                                border: Border.all(color: _tealPrimary, width: 1.2),
+                                color: Colors.white.withValues(alpha: 0.18),
+                                borderRadius: BorderRadius.circular(12),
                             ),
-                            child: Row(
+                            alignment: Alignment.center,
+                            child: const Icon(Icons.lock_person_rounded, color: Colors.white, size: 22),
+                        ),
+                        const SizedBox(width: 14),
+                        Expanded(
+                            child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                    Icon(Icons.lock_person_rounded, color: _tealPrimary, size: 20),
-                                    const SizedBox(width: 12),
-                                    Expanded(
-                                        child: Text(
-                                            "${_activeKamarBlueprint?['tenant_name'] ?? widget.kamar!['tenant_name']} (Kamar ${_activeKamarBlueprint?['room_name'] ?? widget.kamar!['room_name']})",
-                                            style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: _textSlatePrimary),
-                                        ),
+                                    Text(
+                                        _activeKamar?['tenant_name']?.toString() ?? '-',
+                                        style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: Colors.white),
+                                        maxLines: 1, overflow: TextOverflow.ellipsis,
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                        'Kamar ${_activeKamar?['room_name'] ?? '-'} · ${formatRupiah(_roomPrice)}',
+                                        style: TextStyle(fontSize: 12, color: Colors.white.withValues(alpha: 0.85)),
                                     ),
                                 ],
                             ),
-                          )
-                        : Container(
-                            margin: const EdgeInsets.only(bottom: 12.0),
-                            padding: const EdgeInsets.symmetric(horizontal: 4.0),
-                            decoration: BoxDecoration(
-                                color: Colors.white,
-                                borderRadius: BorderRadius.circular(12.0),
-                                border: Border.all(color: _borderSlateLight, width: 1.2),
-                            ),
-                            child: DropdownButtonFormField<String>(
-                                value: _selectedRoomDropdownKey,
-                                hint: Text("Pilih unit aktif...", style: TextStyle(color: _textSlateMuted.withOpacity(0.5), fontSize: 15)),
-                                icon: Icon(Icons.keyboard_arrow_down_rounded, color: _textSlateMuted),
-                                decoration: InputDecoration(
-                                    prefixIcon: Icon(Icons.meeting_room_outlined, color: _textSlateMuted, size: 20),
-                                    border: InputBorder.none,
-                                ),
-                                style: TextStyle(fontSize: 15, color: _textSlatePrimary, fontWeight: FontWeight.w400),
-                                items: _allDinamisRoomsList.map((room) {
-                                    return DropdownMenuItem<String>(
-                                        value: room['room_id'],
-                                        child: Text("${room['tenant_name']} (${room['room_name']})"),
-                                    );
-                                }).toList(),
-                                onChanged: (val) {
-                                    if (val != null) {
-                                        final selectedRoom = _allDinamisRoomsList.firstWhere((r) => r['room_id'] == val);
-                                        setState(() {
-                                            _selectedRoomDropdownKey = val;
-                                            _activeKamarBlueprint = selectedRoom;
-                                            
-                                            selected_room_id = selectedRoom['room_id']?.toString() ?? '';
-                                            selected_tenant_id = selectedRoom['tenant_id']?.toString() ?? '';
-                                            _hargaKamarAsli = selectedRoom['price'] ?? 0;
-                                            
-                                            _hitungNominalOtomatis();
-                                        });
-                                    }
-                                },
-                            ),
-                          ),
-                    
-                    _buildFieldLabel("Periode Tagihan Buku"),
-                    _buildDatePickerField(context),
-
-                    _buildFieldLabel("Durasi Pembayaran (Bulan)"),
-                    _buildBulanField(),
-                    
-                    _buildFieldLabel("Nominal Setoran Bayar (Format Rupiah Terbaca)"),
-                    _buildNominalField(),
-                    
-                    _buildFieldLabel("Metode Transaksi"),
-                    _buildDropdownField(
-                        value: _selectedMetode,
-                        hint: "Pilih metode transaksi...",
-                        icon: Icons.account_balance_wallet_outlined,
-                        items: _listMetode,
-                        onChanged: (val) => setState(() => _selectedMetode = val),
-                    ),
-
-                    _buildFieldLabel("Unggah Lampiran Bukti Transfer (Opsional)"),
-                    _buildBuktiUploadContent(),
-                    const SizedBox(height: 24),
-                    
-                    SizedBox(
-                        width: double.infinity,
-                        child: Material(
-                            color: _tealPrimary,
-                            borderRadius: BorderRadius.circular(16.0),
-                            clipBehavior: Clip.antiAlias,
-                            child: InkWell(
-                                onTap: _isLoading ? null : _handleSavePayment,
-                                child: Container(
-                                    padding: const EdgeInsets.symmetric(vertical: 18),
-                                    alignment: Alignment.center,
-                                    child: _isLoading
-                                        ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                                        : const Text(
-                                                "Simpan Pembayaran Kas", 
-                                                style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Colors.white),
-                                            ),
-                                ),
-                            ),
                         ),
-                    ),
-                ],
-            ),
-        );
-    }
-
-    Widget _buildHistorySection() {
-        final String currentTargetRoomId = selected_room_id.isNotEmpty ? selected_room_id : 'kosong';
-        final DatabaseReference paymentsRef = FirebaseDatabase.instance.ref().child('users_data/$_currentUid/payments');
-
-        return Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-                Padding(
-                    padding: const EdgeInsets.only(left: 4.0, bottom: 12.0),
-                    child: Text(
-                        "Riwayat Pembayaran Unit",
-                        style: TextStyle(fontSize: 16, fontWeight: FontWeight.w400, color: _textSlatePrimary),
-                    ),
+                    ],
                 ),
-                StreamBuilder<DatabaseEvent>(
-                    stream: paymentsRef.onValue,
-                    builder: (context, snapshot) {
-                        List<Map<String, dynamic>> roomHistoryList = [];
-                        
-                        if (snapshot.hasData && snapshot.data!.snapshot.value != null) {
-                            final Map<dynamic, dynamic> fullPayments = snapshot.data!.snapshot.value as Map<dynamic, dynamic>;
-                            fullPayments.forEach((key, val) {
-                                final item = val as Map<dynamic, dynamic>;
-                                if (item['room_id']?.toString() == currentTargetRoomId) {
-                                    final String cleanAmtStr = (item['amount'] ?? '0').toString().replaceAll(RegExp(r'[^\d]'), '');
-                                    final int amt = int.tryParse(cleanAmtStr) ?? 0;
-                                    roomHistoryList.add({
-                                        'periode': item['payment_period']?.toString() ?? item['billing_period']?.toString() ?? '-',
-                                        'nominal': _formatRupiah(amt),
-                                        'tanggal': item['transaction_date']?.toString() ?? '-',
-                                        'ts': int.tryParse(item['verified_at']?.toString() ?? item['created_at']?.toString() ?? item['timestamp']?.toString() ?? '0') ?? 0,
-                                    });
-                                }
-                            });
-                            roomHistoryList.sort((a, b) => (b['ts'] as int).compareTo(a['ts'] as int));
-                        }
+            );
+        }
 
-                        if (roomHistoryList.isEmpty) {
-                            return _buildCardWrapper(
-                                child: Padding(
-                                    padding: const EdgeInsets.symmetric(vertical: 16.0),
-                                    child: Column(
-                                        mainAxisAlignment: MainAxisAlignment.center,
-                                        children: [
-                                            Container(
-                                                width: 56,
-                                                height: 56,
-                                                decoration: BoxDecoration(color: const Color(0xFFF1F5F9), borderRadius: BorderRadius.circular(16.0)),
-                                                alignment: Alignment.center,
-                                                child: const Text("🧾", style: TextStyle(fontSize: 24)),
-                                            ),
-                                            const SizedBox(height: 16),
-                                            Text("Belum Ada Rekam Setoran", style: TextStyle(fontSize: 15, fontWeight: FontWeight.w400, color: _textSlatePrimary)),
-                                            const SizedBox(height: 4),
-                                            Text("Pilih unit kamar untuk menarik riwayat transaksi kas masuk", style: TextStyle(fontSize: 13, color: _textSlateMuted), textAlign: TextAlign.center),
-                                        ],
-                                    ),
-                                ),
-                            );
-                        }
-
-                        return _buildCardWrapper(
-                            child: ListView.separated(
-                                shrinkWrap: true,
-                                physics: const NeverScrollableScrollPhysics(),
-                                itemCount: roomHistoryList.length,
-                                separatorBuilder: (context, index) => const Divider(height: 24, color: Color(0xFFF1F5F9)),
-                                itemBuilder: (context, index) {
-                                    final tx = roomHistoryList[index];
-                                    return Row(
-                                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                        children: [
-                                            Column(
-                                                crossAxisAlignment: CrossAxisAlignment.start,
-                                                children: [
-                                                    Text("Periode ${tx['periode']}", style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500, color: _textSlatePrimary)),
-                                                    const SizedBox(height: 4),
-                                                    Text("Dicatat tgl: ${tx['tanggal']}", style: TextStyle(fontSize: 13, color: _textSlateMuted)),
-                                                ],
-                                            ),
-                                            Text(tx['nominal'], style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: _tealPrimary)),
-                                        ],
-                                    );
-                                },
-                            ),
-                        );
+        return _card(
+            title: 'Pilih Kamar',
+            children: [
+                DropdownButtonFormField<String>(
+                    // ignore: deprecated_member_use
+                    value: _selectedRoomKey,
+                    isExpanded: true,
+                    hint: const Text('Pilih kamar', style: TextStyle(fontSize: 14, color: _textMuted)),
+                    items: _occupiedRooms.map((r) => DropdownMenuItem<String>(
+                        value: r['room_id'].toString(),
+                        child: Text('${r['tenant_name']} (Kamar ${r['room_name']})',
+                            style: const TextStyle(fontSize: 14, color: _textBody), overflow: TextOverflow.ellipsis),
+                    )).toList(),
+                    onChanged: (v) {
+                        if (v == null) return;
+                        final room = _occupiedRooms.firstWhere((r) => r['room_id'] == v);
+                        setState(() {
+                            _selectedRoomKey = v;
+                            _activeKamar = room;
+                            _selectedRoomId = room['room_id'].toString();
+                            _selectedTenantId = room['tenant_id']?.toString() ?? '';
+                            _roomPrice = room['price'] as int? ?? 0;
+                        });
+                        _hitungNominal();
+                        _loadNextPeriod(_selectedRoomId);
                     },
+                    validator: (v) => v == null ? 'Pilih kamar' : null,
+                    decoration: _inputDeco('Pilih kamar'),
                 ),
             ],
         );
     }
 
-    Widget _buildFieldLabel(String label) {
-        return Padding(
-            padding: const EdgeInsets.only(left: 2.0, bottom: 8.0, top: 12.0),
-            child: Text(label, style: TextStyle(fontSize: 14, color: _textSlateMuted, fontWeight: FontWeight.w400)),
-        );
-    }
-
-    Widget _buildDropdownField({
-        required String? value,
-        required String hint,
-        required IconData icon,
-        required List<String> items,
-        required ValueChanged<String?>? onChanged,
-    }) {
-        return Container(
-            margin: const EdgeInsets.only(bottom: 12.0),
-            padding: const EdgeInsets.symmetric(horizontal: 4.0),
-            decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(12.0),
-                border: Border.all(color: _borderSlateLight, width: 1.2),
-            ),
-            child: DropdownButtonFormField<String>(
-                value: value,
-                hint: Text(hint, style: TextStyle(color: _textSlateMuted.withOpacity(0.5), fontSize: 15)),
-                icon: Icon(Icons.keyboard_arrow_down_rounded, color: _textSlateMuted),
-                decoration: InputDecoration(
-                    prefixIcon: Icon(icon, color: _textSlateMuted, size: 20),
-                    border: InputBorder.none,
+    Widget _detailsCard() {
+        return _card(
+            title: 'Detail Pembayaran',
+            children: [
+                _fieldLabel('Periode'),
+                const SizedBox(height: 6),
+                InkWell(
+                    onTap: _selectPeriode,
+                    borderRadius: BorderRadius.circular(10),
+                    child: InputDecorator(
+                        decoration: _inputDeco('').copyWith(
+                            suffixIcon: const Icon(Icons.calendar_today_outlined, size: 16, color: _textMuted),
+                        ),
+                        child: Text(_etPeriode.text, style: const TextStyle(fontSize: 14, color: _textBody)),
+                    ),
                 ),
-                style: TextStyle(fontSize: 15, color: _textSlatePrimary, fontWeight: FontWeight.w400),
-                items: items.map((String val) {
-                    return DropdownMenuItem<String>(value: val, child: Text(val));
-                }).toList(),
-                onChanged: onChanged,
-            ),
-        );
-    }
-
-    Widget _buildDatePickerField(BuildContext context) {
-        return Container(
-            margin: const EdgeInsets.only(bottom: 12.0),
-            decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(12.0),
-                border: Border.all(color: _borderSlateLight, width: 1.2),
-            ),
-            child: TextField(
-                controller: _etPeriode,
-                readOnly: true,
-                onTap: () => _selectPeriodeDate(context),
-                style: TextStyle(fontSize: 15, color: _textSlatePrimary, fontWeight: FontWeight.w400),
-                decoration: InputDecoration(
-                    hintText: "Pilih periode pembayaran",
-                    hintStyle: TextStyle(color: _textSlateMuted.withOpacity(0.5), fontSize: 15),
-                    prefixIcon: Icon(Icons.calendar_month_outlined, color: _textSlateMuted, size: 20),
-                    border: InputBorder.none,
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 14.0),
+                const SizedBox(height: 14),
+                _fieldLabel('Durasi (bulan)'),
+                const SizedBox(height: 6),
+                TextFormField(
+                    controller: _etBulan,
+                    keyboardType: TextInputType.number,
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                    onChanged: _onDurasiChanged,
+                    style: const TextStyle(fontSize: 14, color: _textBody),
+                    decoration: _inputDeco('Jumlah bulan'),
                 ),
-            ),
-        );
-    }
-
-    Widget _buildBulanField() {
-        return Container(
-            margin: const EdgeInsets.only(bottom: 12.0),
-            decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(12.0),
-                border: Border.all(color: _borderSlateLight, width: 1.2),
-            ),
-            child: TextField(
-                controller: _etBulan,
-                keyboardType: TextInputType.number,
-                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500, color: _textSlatePrimary),
-                onChanged: (val) {
-                    _hitungNominalOtomatis();
-                    if (_etPeriode.text.isNotEmpty) {
-                        final int durasi = int.tryParse(val) ?? 1;
-                        String basePeriode = _etPeriode.text.split(" (")[0];
-                        setState(() {
-                            _etPeriode.text = basePeriode + (durasi > 1 ? " ($durasi Bulan)" : "");
-                        });
-                    }
-                },
-                decoration: InputDecoration(
-                    hintText: "Masukkan jumlah bulan sewa",
-                    prefixIcon: Icon(Icons.timelapse_rounded, color: _textSlateMuted, size: 20),
-                    border: InputBorder.none,
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 14.0),
+                const SizedBox(height: 14),
+                _fieldLabel('Nominal'),
+                const SizedBox(height: 6),
+                Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+                    decoration: BoxDecoration(
+                        color: const Color(0xFFF0FDFA),
+                        borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Row(
+                        children: [
+                            const Text('Rp', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: _teal)),
+                            const SizedBox(width: 8),
+                            Expanded(
+                                child: Text(
+                                    formatRupiah(int.tryParse(_etNominal.text) ?? 0).replaceFirst('Rp ', ''),
+                                    style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700, color: _teal),
+                                ),
+                            ),
+                        ],
+                    ),
                 ),
-            ),
-        );
-    }
-
-    Widget _buildNominalField() {
-        return Container(
-            margin: const EdgeInsets.only(bottom: 12.0),
-            decoration: BoxDecoration(
-                color: const Color(0xFFF8FAFC), 
-                borderRadius: BorderRadius.circular(12.0),
-                border: Border.all(color: _borderSlateLight, width: 1.2),
-            ),
-            child: TextField(
-                controller: _etNominal,
-                readOnly: true, 
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: _tealPrimary),
-                decoration: InputDecoration(
-                    prefixIcon: Icon(Icons.payments_outlined, color: _tealPrimary, size: 20),
-                    border: InputBorder.none,
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 14.0),
+                const SizedBox(height: 14),
+                _fieldLabel('Metode'),
+                const SizedBox(height: 6),
+                DropdownButtonFormField<String>(
+                    // ignore: deprecated_member_use
+                    value: _selectedMetode,
+                    isExpanded: true,
+                    hint: const Text('Pilih metode', style: TextStyle(fontSize: 14, color: _textMuted)),
+                    items: _methods.map((m) => DropdownMenuItem<String>(
+                        value: m,
+                        child: Text(m, style: const TextStyle(fontSize: 14, color: _textBody)),
+                    )).toList(),
+                    onChanged: (v) => setState(() => _selectedMetode = v),
+                    validator: (v) => v == null ? 'Pilih metode' : null,
+                    decoration: _inputDeco('Pilih metode'),
                 ),
-            ),
+            ],
         );
     }
 
-    Widget _buildBuktiUploadContent() {
-        return Container(
-            width: double.infinity,
-            decoration: BoxDecoration(
-                color: const Color(0xFFF1F5F9),
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: _borderSlateLight),
-            ),
-            child: Material(
-                color: Colors.transparent,
-                child: InkWell(
-                    onTap: _showImageSourceBottomSheet,
-                    borderRadius: BorderRadius.circular(14),
-                    child: (_webImageBytes == null && _buktiFile == null)
-                        ? Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 16),
-                            child: Column(
+    Widget _proofCard() {
+        return _card(
+            title: 'Bukti Pembayaran',
+            subtitle: 'Opsional',
+            children: [
+                if (_pickedBytes == null)
+                    GestureDetector(
+                        onTap: _showImageSource,
+                        child: Container(
+                            width: double.infinity,
+                            height: 100,
+                            decoration: BoxDecoration(
+                                color: const Color(0xFFF9FAFB),
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(color: _border),
+                            ),
+                            child: const Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
                                 children: [
-                                    Icon(Icons.cloud_upload_outlined, size: 30, color: _tealPrimary),
-                                    const SizedBox(height: 8),
-                                    Text('Belum ada lampiran struk', style: TextStyle(color: _textSlatePrimary, fontSize: 14, fontWeight: FontWeight.bold)),
-                                    const SizedBox(height: 2),
-                                    const Text('Ketuk di sini untuk unggah berkas bukti pembayaran', textAlign: TextAlign.center, style: TextStyle(color: Color(0xFF64748B), fontSize: 12)),
+                                    Icon(Icons.add_photo_alternate_outlined, size: 28, color: _textMuted),
+                                    SizedBox(height: 6),
+                                    Text('Ketuk untuk tambah bukti', style: TextStyle(fontSize: 13, color: _textMuted)),
                                 ],
                             ),
-                          )
-                        : Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                                Container(
-                                    height: 160,
-                                    padding: const EdgeInsets.all(8),
-                                    child: ClipRRect(
-                                        borderRadius: BorderRadius.circular(10),
-                                        child: kIsWeb && _webImageBytes != null
-                                            ? Image.memory(_webImageBytes!, fit: BoxFit.cover)
-                                            : Image.file(_buktiFile!, fit: BoxFit.cover),
-                                    ),
+                        ),
+                    )
+                else
+                    Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                            ClipRRect(
+                                borderRadius: BorderRadius.circular(10),
+                                child: AspectRatio(
+                                    aspectRatio: 3 / 2,
+                                    child: Image.memory(_pickedBytes!, fit: BoxFit.cover),
                                 ),
-                                Container(
-                                    padding: const EdgeInsets.symmetric(vertical: 12),
-                                    decoration: BoxDecoration(
-                                        color: Colors.white,
-                                        borderRadius: const BorderRadius.vertical(bottom: Radius.circular(14)),
-                                        border: Border(top: BorderSide(color: _borderSlateLight)),
-                                    ),
-                                    child: Text('Ganti Lampiran Bukti Transfer', textAlign: TextAlign.center, style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: _tealPrimary)),
+                            ),
+                            const SizedBox(height: 8),
+                            OutlinedButton.icon(
+                                onPressed: _showImageSource,
+                                icon: const Icon(Icons.refresh, size: 16),
+                                label: const Text('Ganti bukti', style: TextStyle(fontSize: 13)),
+                                style: OutlinedButton.styleFrom(
+                                    foregroundColor: _textBody,
+                                    side: const BorderSide(color: _border),
+                                    padding: const EdgeInsets.symmetric(vertical: 10),
+                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                                 ),
+                            ),
+                        ],
+                    ),
+            ],
+        );
+    }
+
+    Widget _historyCard() {
+        if (_selectedRoomId.isEmpty) return const SizedBox.shrink();
+        final paymentsRef = FirebaseDatabase.instance.ref('users_data/$_uid/payments');
+        return StreamBuilder<DatabaseEvent>(
+            stream: paymentsRef.onValue,
+            builder: (context, snapshot) {
+                final list = <Map<String, dynamic>>[];
+                if (snapshot.hasData && snapshot.data!.snapshot.value != null) {
+                    final raw = snapshot.data!.snapshot.value as Map<dynamic, dynamic>;
+                    raw.forEach((_, val) {
+                        if (val is! Map) return;
+                        if (val['room_id']?.toString() != _selectedRoomId) return;
+                        if (val['is_archived'] == true) return;
+                        final amt = int.tryParse((val['amount'] ?? '0').toString().replaceAll(RegExp(r'[^\d]'), '')) ?? 0;
+                        list.add({
+                            'periode': val['payment_period']?.toString() ?? '-',
+                            'nominal': formatRupiah(amt),
+                            'ts': int.tryParse(val['verified_at']?.toString() ?? val['timestamp']?.toString() ?? '0') ?? 0,
+                        });
+                    });
+                    list.sort((a, b) => (b['ts'] as int).compareTo(a['ts'] as int));
+                }
+
+                return _card(
+                    title: 'Riwayat Kamar Ini',
+                    children: [
+                        if (list.isEmpty)
+                            const Padding(
+                                padding: EdgeInsets.symmetric(vertical: 12),
+                                child: Text('Belum ada pembayaran tercatat.',
+                                    style: TextStyle(fontSize: 13, color: _textMuted)),
+                            )
+                        else
+                            ...list.take(5).map((tx) => Padding(
+                                padding: const EdgeInsets.symmetric(vertical: 6),
+                                child: Row(
+                                    children: [
+                                        Expanded(
+                                            child: Text(tx['periode'],
+                                                style: const TextStyle(fontSize: 14, color: _textBody)),
+                                        ),
+                                        Text(tx['nominal'],
+                                            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: _teal)),
+                                    ],
+                                ),
+                            )),
+                    ],
+                );
+            },
+        );
+    }
+
+    Widget _card({required String title, String? subtitle, required List<Widget> children}) {
+        return Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(18),
+            decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: _border),
+            ),
+            child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                    Row(
+                        children: [
+                            Text(title, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: _text)),
+                            if (subtitle != null) ...[
+                                const SizedBox(width: 6),
+                                Text(subtitle, style: const TextStyle(fontSize: 12, color: _textMuted)),
                             ],
-                          ),
+                        ],
+                    ),
+                    const SizedBox(height: 14),
+                    ...children,
+                ],
+            ),
+        );
+    }
+
+    Widget _fieldLabel(String text) =>
+        Text(text, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: _textMuted));
+
+    InputDecoration _inputDeco(String hint) {
+        return InputDecoration(
+            hintText: hint,
+            hintStyle: const TextStyle(fontSize: 14, color: _textMuted),
+            isDense: true,
+            contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+            filled: true,
+            fillColor: Colors.white,
+            enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: _border)),
+            focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: _teal, width: 1.5)),
+            errorBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: _error)),
+            focusedErrorBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: _error, width: 1.5)),
+        );
+    }
+
+    Widget _footer() {
+        return Container(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+            decoration: const BoxDecoration(
+                color: Colors.white,
+                border: Border(top: BorderSide(color: _border)),
+            ),
+            child: SizedBox(
+                width: double.infinity,
+                child: ElevatedButton(
+                    onPressed: _isSaving ? null : _handleSave,
+                    style: ElevatedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                        backgroundColor: _teal,
+                        foregroundColor: Colors.white,
+                        elevation: 0,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                    ),
+                    child: _isSaving
+                        ? const SizedBox(height: 18, width: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                        : const Text('Simpan Pembayaran',
+                            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
                 ),
             ),
         );
