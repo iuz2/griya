@@ -92,12 +92,25 @@ class _SetupKamarPageState extends State<SetupKamarPage> with SingleTickerProvid
             });
         }
     }
+String _buildFasilitasString() {
+    final selected = _fasilitasMap.entries
+        .where((e) => e.value)
+        .map((e) => e.key)
+        .toList();
+    final extra = _fasilitasTambahanController.text
+        .split(',')
+        .map((s) => s.trim())
+        .where((s) => s.isNotEmpty)
+        .toList();
+    return [...selected, ...extra].join(', ');
+}
 
-    // ==========================================
-    // LOGIKA PROSES SIMPAN KE FIREBASE
-    // ==========================================
-    void _handleSubmitData() async {
-        final String currentUid = FirebaseAuth.instance.currentUser?.uid ?? '';
+// ==========================================
+// LOGIKA PROSES SIMPAN KE FIREBASE
+// ==========================================
+void _handleSubmitData() async {
+    if (_isLoading) return;
+    final String currentUid = FirebaseAuth.instance.currentUser?.uid ?? '';
         if (currentUid.isEmpty) {
             _showSnackBar("Sesi masuk habis. Silakan login kembali!", _errorColor);
             return;
@@ -119,6 +132,26 @@ if (namaKamar.isEmpty || hargaSewa == null || hargaSewa <= 0) {
     return;
 }
 
+try {
+    final existingSnap = await rootRoomsRef.get();
+    if (existingSnap.exists && existingSnap.value is Map) {
+        final existing = existingSnap.value as Map<dynamic, dynamic>;
+        final namaLower = namaKamar.toLowerCase();
+        bool duplicate = false;
+        existing.forEach((_, v) {
+            if (v is Map) {
+                final n = (v['room_name'] ?? '').toString().trim().toLowerCase();
+                if (n == namaLower) duplicate = true;
+            }
+        });
+        if (duplicate) {
+            _showSnackBar('Kamar "$namaKamar" sudah ada.', _errorColor);
+            setState(() => _isLoading = false);
+            return;
+        }
+    }
+} catch (_) {}
+
 final confirmed = await showConfirmDialog(
     context,
     title: 'Simpan Kamar Baru?',
@@ -133,62 +166,105 @@ if (!confirmed) {
 // Ambil ID acak push dari nodepath Firebase murni
                 final DatabaseReference newRoomPushRef = rootRoomsRef.push();
                 final String? generatedRoomId = newRoomPushRef.key;
-
-                final Map<String, dynamic> singleRoomPayload = {
-                    'room_id': generatedRoomId,
-                    'room_name': namaKamar,
-                    'room_type': tipeKamar,
-                    'price': hargaSewa,
-                    'availability_status': 'empty', // Kunci dasar status kosong murni huni
-                    'has_pending': false,
-                    'pending_amount': 0,
-                };
-
-                await newRoomPushRef.set(singleRoomPayload);
-                _showSnackBar("🚪 Kamar $namaKamar berhasil ditambahkan!", _tealPrimary);
+final Map<String, dynamic> singleRoomPayload = {
+    'room_id': generatedRoomId,
+    'room_name': namaKamar,
+    'room_type': tipeKamar,
+    'price': hargaSewa,
+    'facilities': _buildFasilitasString(),
+    'availability_status': 'empty',
+    'has_pending': false,
+    'pending_amount': 0,
+};
+await newRoomPushRef.set(singleRoomPayload);
+_showSnackBar("Kamar $namaKamar berhasil ditambahkan.", _tealPrimary);
 
             } else {
                 // EKSEKUSI JALUR INPUT MASSAL (MULTI-UPDATE TRANSAKSIONAL)
                 final String hargaDefaultClean = _hargaDefaultController.text.replaceAll('.', '');
                 final int? hargaDefault = int.tryParse(hargaDefaultClean);
                 final String tipeDefault = _tipeDefaultController.text.trim().isEmpty ? 'Standard' : _tipeDefaultController.text.trim();
+if (_prefixController.text.trim().isEmpty) {
+    _showSnackBar("Prefix penomoran wajib diisi.", _errorColor);
+    setState(() => _isLoading = false);
+    return;
+}
+if (_generatedMassalList.length > 100) {
+    _showSnackBar("Maksimal 100 unit sekali generate.", _errorColor);
+    setState(() => _isLoading = false);
+    return;
+}
+if (_generatedMassalList.isEmpty || hargaDefault == null || hargaDefault <= 0) {
+    _showSnackBar("Skema penomoran dan harga default wajib dilengkapi!", _errorColor);
+    setState(() => _isLoading = false);
+    return;
+}
 
-                if (_generatedMassalList.isEmpty || hargaDefault == null || hargaDefault <= 0) {
-                    _showSnackBar("Skema penomoran dan harga default wajib dilengkapi!", _errorColor);
-                    setState(() => _isLoading = false);
-                    return;
-                }
+try {
+    final existingSnap = await rootRoomsRef.get();
+    if (existingSnap.exists && existingSnap.value is Map) {
+        final existing = existingSnap.value as Map<dynamic, dynamic>;
+        final existingNames = <String>{};
+        existing.forEach((_, v) {
+            if (v is Map) {
+                final n = (v['room_name'] ?? '').toString().trim().toLowerCase();
+                if (n.isNotEmpty) existingNames.add(n);
+            }
+        });
+        final dupes = _generatedMassalList
+            .where((n) => existingNames.contains(n.trim().toLowerCase()))
+            .toList();
+        if (dupes.isNotEmpty) {
+            final preview = dupes.take(3).join(', ');
+            final suffix = dupes.length > 3 ? ', ...' : '';
+            _showSnackBar('Kamar sudah ada: $preview$suffix', _errorColor);
+            setState(() => _isLoading = false);
+            return;
+        }
+    }
+} catch (_) {}
 
-                final Map<String, dynamic> massalUpdatePayload = {};
+final confirmed = await showConfirmDialog(
+    context,
+    title: 'Generate ${_generatedMassalList.length} Unit Kamar?',
+    message: 'Sebanyak ${_generatedMassalList.length} unit kamar akan dibuat sekaligus. Pastikan skema penomoran dan harga sudah benar.',
+    confirmLabel: 'Generate',
+);
+if (!confirmed) {
+    setState(() => _isLoading = false);
+    return;
+}
+
+final Map<String, dynamic> massalUpdatePayload = {};
 
                 for (String namaKamarMassal in _generatedMassalList) {
                     final DatabaseReference tempPush = rootRoomsRef.push();
                     final String? massalId = tempPush.key;
-
-                    massalUpdatePayload['$massalId'] = {
-                        'room_id': massalId,
-                        'room_name': namaKamarMassal,
-                        'room_type': tipeDefault,
-                        'price': hargaDefault,
-                        'availability_status': 'empty',
-                        'has_pending': false,
-                        'pending_amount': 0,
-                    };
+massalUpdatePayload['$massalId'] = {
+    'room_id': massalId,
+    'room_name': namaKamarMassal,
+    'room_type': tipeDefault,
+    'price': hargaDefault,
+    'facilities': _buildFasilitasString(),
+    'availability_status': 'empty',
+    'has_pending': false,
+    'pending_amount': 0,
+};
                 }
 
                 // Kirim paket map besar sekaligus dalam satu kali ketukan koneksi jaringan
                 await rootRoomsRef.update(massalUpdatePayload);
-                _showSnackBar("⚡ Berhasil membuat ${_generatedMassalList.length} unit kamar sekaligus!", _tealPrimary);
+                _showSnackBar("Berhasil membuat ${_generatedMassalList.length} unit kamar.", _tealPrimary);
             }
 
             if (mounted) Navigator.pop(context);
-
-        } catch (e) {
-            _showSnackBar(e.toString(), _errorColor);
-        } finally {
-            if (mounted) setState(() => _isLoading = false);
-        }
-    }
+} catch (e) {
+    debugPrint('SetupKamar error: $e');
+    _showSnackBar('Gagal menyimpan. Coba lagi.', _errorColor);
+} finally {
+    if (mounted) setState(() => _isLoading = false);
+}
+}
 
     void _showSnackBar(String message, Color bgColor) {
         ScaffoldMessenger.of(context).showSnackBar(

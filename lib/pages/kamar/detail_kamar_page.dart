@@ -4,6 +4,7 @@ import 'package:firebase_database/firebase_database.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../penyewa/detail_penyewa_page.dart';
 import '../keuangan/catat_pembayaran_page.dart';
+import 'edit_kamar_page.dart';
 import '../../utils/formatters.dart';
 
 class DetailKamarPage extends StatelessWidget {
@@ -131,7 +132,23 @@ String _formatPhone(String raw) {
                                         children: [
                                             _headerCard(nomor, tipe, statusLabel, statusColor, statusBg, isTerisi),
                                             const SizedBox(height: 14),
-                                            _infoCard(harga, tglMasuk, isTerisi),
+                                            _infoCard(
+                                                harga,
+                                                tglMasuk,
+                                                isTerisi,
+                                                (data['facilities'] ?? '').toString(),
+                                                () {
+                                                    Navigator.push(context, MaterialPageRoute(
+                                                        builder: (_) => EditKamarPage(kamar: {
+                                                            'room_id': roomId,
+                                                            'room_name': nomor,
+                                                            'room_type': tipe,
+                                                            'price': harga,
+                                                            'facilities': (data['facilities'] ?? '').toString(),
+                                                        }),
+                                                    ));
+                                                },
+                                            ),
                                             if (isTerisi) ...[
                                                 const SizedBox(height: 14),
                                                 _penghuniCard(
@@ -217,19 +234,54 @@ String _formatPhone(String raw) {
             ),
         );
     }
-
-    Widget _infoCard(int harga, String tglMasuk, bool isTerisi) {
-        return _card(
-            title: 'Informasi',
+Widget _infoCard(int harga, String tglMasuk, bool isTerisi, [String fasilitas = '', VoidCallback? onEdit]) {
+    final list = fasilitas.split(',').map((s) => s.trim()).where((s) => s.isNotEmpty).toList();
+    return Container(
+        decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: _border),
+        ),
+        child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-                _row('Harga sewa', '${formatRupiah(harga)} / bulan'),
-                if (isTerisi && tglMasuk.isNotEmpty) ...[
-                    const SizedBox(height: 10),
-                    _row('Tanggal masuk', tglMasuk),
-                ],
+                Padding(
+                    padding: const EdgeInsets.fromLTRB(18, 10, 8, 0),
+                    child: Row(
+                        children: [
+                            const Text('Informasi', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: _text)),
+                            const Spacer(),
+                            if (onEdit != null)
+                                TextButton.icon(
+                                    onPressed: onEdit,
+                                    icon: const Icon(Icons.edit_outlined, size: 14),
+                                    label: const Text('Edit', style: TextStyle(fontSize: 13)),
+                                    style: TextButton.styleFrom(foregroundColor: _teal),
+                                ),
+                        ],
+                    ),
+                ),
+                Padding(
+                    padding: const EdgeInsets.fromLTRB(18, 4, 18, 18),
+                    child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                            _row('Harga sewa', '${formatRupiah(harga)} / bulan'),
+                            if (isTerisi && tglMasuk.isNotEmpty) ...[
+                                const SizedBox(height: 10),
+                                _row('Tanggal masuk', tglMasuk),
+                            ],
+                            if (list.isNotEmpty) ...[
+                                const SizedBox(height: 10),
+                                _row('Fasilitas', list.join(' · ')),
+                            ],
+                        ],
+                    ),
+                ),
             ],
-        );
-    }
+        ),
+    );
+}
 
     Widget _penghuniCard(BuildContext context, String nama, String telepon, String alamat, {VoidCallback? onWhatsApp}) {
         return _card(
