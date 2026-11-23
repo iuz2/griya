@@ -1,10 +1,11 @@
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_database/firebase_database.dart';
-import 'detail_pengeluaran_page.dart'; // Menghubungkan ke form input Anda
+import '../../utils/formatters.dart';
+import 'detail_pengeluaran_page.dart';
 
 class DaftarPengeluaranPage extends StatefulWidget {
-    const DaftarPengeluaranPage({Key? key}) : super(key: key);
+    const DaftarPengeluaranPage({super.key});
 
     @override
     State<DaftarPengeluaranPage> createState() => _DaftarPengeluaranPageState();
@@ -12,20 +13,22 @@ class DaftarPengeluaranPage extends StatefulWidget {
 
 class _DaftarPengeluaranPageState extends State<DaftarPengeluaranPage> {
     String _selectedPeriod = 'Bulan Ini';
+    String _selectedType = 'Semua';
     final TextEditingController _searchController = TextEditingController();
     String _searchQuery = '';
-    
     bool _isSearchVisible = false;
-    bool _isFilterVisible = false;
+    bool _isSaving = false;
 
-    // Pakem V4 Modern Teal
-    final Color _tealPrimary = const Color(0xFF0F766E);
-    final Color _textSlatePrimary = const Color(0xFF0F172A);
-    final Color _textSlateMuted = const Color(0xFF64748B);
-    final Color _borderSlateLight = const Color(0xFFCFD8DC);
-    final Color _bgSlateClean = const Color(0xFFECEFF1);
+    static const Color _teal = Color(0xFF0F766E);
+    static const Color _tealDeep = Color(0xFF115E59);
+    static const Color _text = Color(0xFF111827);
+    static const Color _textBody = Color(0xFF1F2937);
+    static const Color _textMuted = Color(0xFF6B7280);
+    static const Color _border = Color(0xFFE5E7EB);
+    static const Color _bg = Color(0xFFECEFF1);
+    static const Color _amber = Color(0xFFD97706);
 
-    final String _currentUid = FirebaseAuth.instance.currentUser?.uid ?? '';
+    final String _uid = FirebaseAuth.instance.currentUser?.uid ?? '';
 
     @override
     void dispose() {
@@ -33,33 +36,39 @@ class _DaftarPengeluaranPageState extends State<DaftarPengeluaranPage> {
         super.dispose();
     }
 
-    String _formatRupiah(dynamic nominal) {
-        final String raw = (nominal ?? 0).toString().replaceAll(RegExp(r'[^\d]'), '');
-        final int value = int.tryParse(raw) ?? 0;
-        final String formatted = value.toString().replaceAllMapped(
-            RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'), 
-            (Match m) => '${m[1]}.'
-        );
-        return 'Rp $formatted';
+    bool _isInPeriod(int ts, String period) {
+        if (ts <= 0) return false;
+        final dt = DateTime.fromMillisecondsSinceEpoch(ts);
+        final now = DateTime.now();
+        if (period == 'Bulan Ini') return dt.year == now.year && dt.month == now.month;
+        if (period == 'Bulan Lalu') {
+            final prev = DateTime(now.year, now.month - 1);
+            return dt.year == prev.year && dt.month == prev.month;
+        }
+        if (period == 'Tahun Ini') return dt.year == now.year;
+        return true;
     }
 
-    // Fungsi sembunyikan/hide transaksi operasional tanpa menghapus permanen (Soft Delete)
-    void _arsipkanPengeluaran(String expId) async {
-        if (_currentUid.isEmpty || expId.isEmpty) return;
+    Future<void> _arsipkanPengeluaran(String expId) async {
+        if (_isSaving || _uid.isEmpty || expId.isEmpty) return;
+        setState(() => _isSaving = true);
         try {
             await FirebaseDatabase.instance.ref()
-                .child('users_data/$_currentUid/expenses/$expId')
+                .child('users_data/$_uid/expenses/$expId')
                 .update({
                     'is_hidden': true,
                     'hidden_at': ServerValue.timestamp,
                 });
-            _showSnackBar("📥 Pengeluaran berhasil diarsipkan dari perhitungan!", _tealPrimary);
+            _snack('Pengeluaran berhasil diarsipkan.', _teal);
         } catch (e) {
-            _showSnackBar("❌ Gagal mengarsipkan data", Colors.red);
+            debugPrint('Archive error: $e');
+            _snack('Gagal mengarsipkan data', const Color(0xFFDC2626));
+        } finally {
+            if (mounted) setState(() => _isSaving = false);
         }
     }
 
-    void _showSnackBar(String msg, Color color) {
+    void _snack(String msg, Color color) {
         ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(content: Text(msg), backgroundColor: color, duration: const Duration(seconds: 2)),
         );
@@ -69,92 +78,104 @@ class _DaftarPengeluaranPageState extends State<DaftarPengeluaranPage> {
         showModalBottomSheet(
             context: context,
             backgroundColor: Colors.white,
-            shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
-            builder: (context) {
+            shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(16))),
+            builder: (sheetContext) {
                 return SafeArea(
                     child: Padding(
-                        padding: const EdgeInsets.all(24.0),
+                        padding: const EdgeInsets.all(20),
                         child: Column(
                             mainAxisSize: MainAxisSize.min,
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                                Text(data['keperluan'], style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: _textSlatePrimary)),
-                                const SizedBox(height: 4),
-                                Text(data['tanggal'], style: TextStyle(fontSize: 13, color: _textSlateMuted)),
+                                Row(
+                                    children: [
+                                        Expanded(
+                                            child: Text(data['title'] ?? 'Pengeluaran',
+                                                style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: _text),
+                                                maxLines: 1, overflow: TextOverflow.ellipsis),
+                                        ),
+                                        if (data['is_routine'] == true)
+                                            _badge('RUTIN', _amber),
+                                    ],
+                                ),
+                                const SizedBox(height: 3),
+                                Text(data['date'] ?? '-', style: const TextStyle(fontSize: 13, color: _textMuted)),
+                                if ((data['room_name'] ?? '').toString().isNotEmpty) ...[
+                                    const SizedBox(height: 4),
+                                    Text('Kamar ${data['room_name']}', style: const TextStyle(fontSize: 12, color: _teal, fontWeight: FontWeight.w500)),
+                                ],
                                 const Divider(height: 24),
                                 Row(
                                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                     children: [
-                                        Text("Total Biaya", style: TextStyle(color: _textSlateMuted, fontSize: 14)),
-                                        Text(data['nominal_str'], style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: _textSlatePrimary)),
+                                        const Text("Total Biaya", style: TextStyle(color: _textMuted, fontSize: 13)),
+                                        Text(formatRupiah(data['amount'] ?? 0),
+                                            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: _text)),
                                     ],
                                 ),
-                                const SizedBox(height: 28),
+                                const SizedBox(height: 24),
                                 Row(
                                     children: [
                                         Expanded(
                                             child: OutlinedButton.icon(
                                                 onPressed: () {
-                                                    Navigator.pop(context); // Tutup bottom sheet terlebih dahulu
-                                                    // VALIDASI ULANG: Tampilkan dialog konfirmasi agar tidak salah sentuh
+                                                    Navigator.pop(sheetContext);
                                                     showDialog(
                                                         context: context,
-                                                        builder: (BuildContext dialogContext) {
-                                                            return AlertDialog(
-                                                                title: const Text("Konfirmasi Arsip"),
-                                                                content: Text("Apakah Anda yakin ingin mengarsipkan pengeluaran '${data['keperluan']}'?\n\nData ini akan disembunyikan dari daftar utama dan laporan saldo kas bulanan."),
-                                                                actions: [
-                                                                    TextButton(
-                                                                        onPressed: () => Navigator.pop(dialogContext),
-                                                                        child: Text("BATAL", style: TextStyle(color: _textSlateMuted)),
-                                                                    ),
-                                                                    TextButton(
-                                                                        onPressed: () {
-                                                                            Navigator.pop(dialogContext); // Tutup dialog
-                                                                            _arsipkanPengeluaran(data['id']); // Eksekusi arsip riil ke database
-                                                                        },
-                                                                        child: const Text("ARSIPKAN", style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold)),
-                                                                    ),
-                                                                ],
-                                                            );
-                                                        },
+                                                        builder: (dialogContext) => AlertDialog(
+                                                            title: const Text("Arsipkan Pengeluaran?"),
+                                                            content: Text("Data '${data['title']}' akan disembunyikan dari daftar dan laporan."),
+                                                            actions: [
+                                                                TextButton(
+                                                                    onPressed: () => Navigator.pop(dialogContext),
+                                                                    child: const Text("Batal"),
+                                                                ),
+                                                                TextButton(
+                                                                    onPressed: () {
+                                                                        Navigator.pop(dialogContext);
+                                                                        _arsipkanPengeluaran(data['id']);
+                                                                    },
+                                                                    child: const Text("Arsipkan", style: TextStyle(color: Color(0xFFDC2626), fontWeight: FontWeight.w600)),
+                                                                ),
+                                                            ],
+                                                        ),
                                                     );
                                                 },
-                                                icon: const Icon(Icons.archive_outlined, size: 18),
-                                                label: const Text("ARSIPKAN", style: TextStyle(fontWeight: FontWeight.bold)),
+                                                icon: const Icon(Icons.archive_outlined, size: 16),
+                                                label: const Text("Arsipkan", style: TextStyle(fontWeight: FontWeight.w600)),
                                                 style: OutlinedButton.styleFrom(
-                                                    foregroundColor: Colors.red,
-                                                    side: const BorderSide(color: Colors.red),
-                                                    padding: const EdgeInsets.symmetric(vertical: 14),
-                                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                                                    foregroundColor: const Color(0xFFDC2626),
+                                                    side: const BorderSide(color: Color(0xFFFECACA)),
+                                                    padding: const EdgeInsets.symmetric(vertical: 12),
+                                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                                                 ),
                                             ),
                                         ),
-                                        const SizedBox(width: 12),
+                                        const SizedBox(width: 10),
                                         Expanded(
                                             child: ElevatedButton.icon(
                                                 onPressed: () {
-                                                    Navigator.pop(context);
+                                                    Navigator.pop(sheetContext);
                                                     Navigator.push(context, MaterialPageRoute(
-                                                        builder: (context) => DetailPengeluaranPage(
+                                                        builder: (_) => DetailPengeluaranPage(
                                                             mode: PengeluaranMode.edit,
                                                             pengeluaran: data,
                                                         ),
                                                     ));
                                                 },
-                                                icon: const Icon(Icons.edit_outlined, size: 18),
-                                                label: const Text("EDIT DATA", style: TextStyle(fontWeight: FontWeight.bold)),
+                                                icon: const Icon(Icons.edit_outlined, size: 16),
+                                                label: const Text("Edit", style: TextStyle(fontWeight: FontWeight.w600)),
                                                 style: ElevatedButton.styleFrom(
-                                                    backgroundColor: _tealPrimary,
+                                                    backgroundColor: _teal,
                                                     foregroundColor: Colors.white,
                                                     elevation: 0,
-                                                    padding: const EdgeInsets.symmetric(vertical: 14),
-                                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                                                    padding: const EdgeInsets.symmetric(vertical: 12),
+                                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                                                 ),
                                             ),
                                         ),
                                     ],
-                                )
+                                ),
                             ],
                         ),
                     ),
@@ -163,263 +184,395 @@ class _DaftarPengeluaranPageState extends State<DaftarPengeluaranPage> {
         );
     }
 
+    Widget _badge(String label, Color color) {
+        return Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+            decoration: BoxDecoration(
+                color: color.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(6),
+            ),
+            child: Text(label, style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: color, letterSpacing: 0.3)),
+        );
+    }
+
     @override
     Widget build(BuildContext context) {
-        final Query dbRef = FirebaseDatabase.instance.ref().child('users_data/$_currentUid/expenses');
-        double toolbarHeightAmt = (_isSearchVisible ? 64.0 : 0.0) + (_isFilterVisible ? 54.0 : 0.0);
-
+        final ref = FirebaseDatabase.instance.ref('users_data/$_uid/expenses');
         return Scaffold(
-            backgroundColor: _bgSlateClean,
-            appBar: AppBar(
-                backgroundColor: Colors.white,
-                elevation: 0,
-                scrolledUnderElevation: 0,
-                leading: IconButton(
-                    icon: Icon(Icons.arrow_back_ios_new_rounded, size: 18, color: _textSlatePrimary),
-                    onPressed: () => Navigator.pop(context),
-                ),
-                title: Text("Daftar Pengeluaran", style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: _textSlatePrimary)),
-                centerTitle: true,
-                actions: [
-                    IconButton(icon: Icon(Icons.search_rounded, color: _isSearchVisible ? _tealPrimary : _textSlateMuted, size: 22), onPressed: () => setState(() => _isSearchVisible = !_isSearchVisible)),
-                    IconButton(icon: Icon(Icons.filter_list_rounded, color: _isFilterVisible ? _tealPrimary : _textSlateMuted, size: 22), onPressed: () => setState(() => _isFilterVisible = !_isFilterVisible)),
-                    IconButton(
-                        icon: Icon(Icons.refresh_rounded, color: _textSlateMuted, size: 22), 
-                        onPressed: () {
-                            setState(() {});
-                            _showSnackBar("🔄 Daftar pengeluaran berhasil diperbarui!", _tealPrimary);
-                        },
-                    )
-                ],
-            ),
-            body: RefreshIndicator(
-                onRefresh: () async => setState(() {}),
-                color: _tealPrimary,
+            backgroundColor: _bg,
+            body: SafeArea(
                 child: StreamBuilder<DatabaseEvent>(
-                    stream: dbRef.onValue,
+                    stream: ref.onValue,
                     builder: (context, snapshot) {
-                        List<Map<String, dynamic>> liveExpenses = [];
-                        int totalBiayaRaw = 0;
-                        int jumlahNota = 0;
+                        final all = _parseExpenses(snapshot);
+                        final thisMonth = all.where((e) => _isInPeriod(e['timestamp'] as int, 'Bulan Ini')).toList();
+                        final totalThisMonth = thisMonth.fold<int>(0, (s, e) => s + (e['amount'] as int));
 
-                        if (snapshot.hasData && snapshot.data!.snapshot.value != null) {
-                            try {
-                                final Map<dynamic, dynamic> dataMap = snapshot.data!.snapshot.value as Map<dynamic, dynamic>;
-                                dataMap.forEach((key, val) {
-                                    final Map<dynamic, dynamic> exp = val as Map<dynamic, dynamic>;
-                                    
-                                    if (exp['is_hidden'] == true) return;
-
-                                    final int amt = int.tryParse(exp['amount']?.toString() ?? '0') ?? 0;
-                                    final String keperluanText = exp['title']?.toString() ?? exp['description']?.toString() ?? 'Pengeluaran';
-                                    final String tgl = exp['date']?.toString() ?? 'Juni 2026';
-
-                                    totalBiayaRaw += amt;
-                                    jumlahNota++;
-
-                                    liveExpenses.add({
-                                        'id': key.toString(),
-                                        'keperluan': keperluanText,
-                                        'nominal': amt,
-                                        'nominal_str': _formatRupiah(amt),
-                                        'tanggal': tgl,
-                                    });
-                                });
-                            } catch (_) {}
-                        }
-
-                        final filteredList = liveExpenses.where((item) {
-                            final String tglStr = item['tanggal'].toString().toLowerCase();
-                            bool matchesPeriod = true;
-                            
-                            final List<String> namaBulanSingkat = ['jan', 'feb', 'mar', 'apr', 'mei', 'jun', 'jul', 'agu', 'sep', 'okt', 'nov', 'des'];
-                            final DateTime sekarang = DateTime.now();
-                            final String bulanSekarang = namaBulanSingkat[sekarang.month - 1];
-                            final String tahunSekarang = sekarang.year.toString();
-                        
-                            if (_selectedPeriod == 'Bulan Ini') {
-                                matchesPeriod = tglStr.contains(bulanSekarang) && tglStr.contains(tahunSekarang);
-                            } else if (_selectedPeriod == 'Bulan Lalu') {
-                                final int bulanLaluIdx = sekarang.month == 1 ? 11 : sekarang.month - 2;
-                                final String bulanLalu = namaBulanSingkat[bulanLaluIdx];
-                                final String tahunLalu = sekarang.month == 1 ? (sekarang.year - 1).toString() : tahunSekarang;
-                                matchesPeriod = tglStr.contains(bulanLalu) && tglStr.contains(tahunLalu);
-                            }
-                            
-                            final matchesSearch = item['keperluan'].toLowerCase().contains(_searchQuery.toLowerCase());
-                            return matchesPeriod && matchesSearch;
-                        }).toList();
+                        final filtered = _applyFilter(all);
 
                         return CustomScrollView(
-                            physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
+                            physics: const BouncingScrollPhysics(),
                             slivers: [
                                 SliverToBoxAdapter(
                                     child: Padding(
-                                        padding: const EdgeInsets.fromLTRB(20.0, 16.0, 20.0, 4.0),
-                                        child: _buildKuantitasOverviewCard(
-                                            total: _formatRupiah(totalBiayaRaw),
-                                            nota: '$jumlahNota',
-                                        ),
+                                        padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                                        child: _header(totalThisMonth, thisMonth.length),
                                     ),
                                 ),
-                                if (toolbarHeightAmt > 0)
-                                    SliverAppBar(
-                                        backgroundColor: _bgSlateClean,
-                                        pinned: true,
-                                        automaticallyImplyLeading: false,
-                                        toolbarHeight: toolbarHeightAmt,
-                                        title: Column(
+                                SliverToBoxAdapter(
+                                    child: Padding(
+                                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+                                        child: Row(
                                             children: [
-                                                if (_isSearchVisible) _buildSearchSection(),
-                                                if (_isSearchVisible && _isFilterVisible) const SizedBox(height: 12),
-                                                if (_isFilterVisible) _buildFilterChipsRow(),
+                                                Expanded(child: _searchField()),
+                                                const SizedBox(width: 8),
+                                                _iconButton(
+                                                    icon: Icons.search_rounded,
+                                                    active: _isSearchVisible,
+                                                    onTap: () {
+                                                        setState(() {
+                                                            _isSearchVisible = !_isSearchVisible;
+                                                            if (!_isSearchVisible) {
+                                                                _searchController.clear();
+                                                                _searchQuery = '';
+                                                            }
+                                                        });
+                                                    },
+                                                ),
                                             ],
                                         ),
                                     ),
-                                filteredList.isEmpty
-                                    ? const SliverToBoxAdapter(child: Padding(padding: EdgeInsets.symmetric(vertical: 40), child: Center(child: Text("Belum ada pengeluaran di buku kas"))))
+                                ),
+                                SliverToBoxAdapter(
+                                    child: Padding(
+                                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+                                        child: _periodChips(),
+                                    ),
+                                ),
+                                SliverToBoxAdapter(
+                                    child: Padding(
+                                        padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                                        child: _typeChips(),
+                                    ),
+                                ),
+                                filtered.isEmpty
+                                    ? SliverToBoxAdapter(child: _emptyState())
                                     : SliverPadding(
-                                        padding: const EdgeInsets.fromLTRB(20.0, 4.0, 20.0, 80.0),
+                                        padding: const EdgeInsets.fromLTRB(16, 4, 16, 100),
                                         sliver: SliverList(
                                             delegate: SliverChildBuilderDelegate(
-                                                (context, index) => _buildExpenseCard(filteredList[index]),
-                                                childCount: filteredList.length,
+                                                (context, i) => _card(filtered[i]),
+                                                childCount: filtered.length,
                                             ),
                                         ),
-                                      ),
+                                    ),
                             ],
                         );
                     },
                 ),
             ),
-            floatingActionButton: FloatingActionButton(
-                onPressed: () {
-                    Navigator.push(context, MaterialPageRoute(
-                        builder: (context) => const DetailPengeluaranPage(mode: PengeluaranMode.add),
-                    ));
-                },
-                backgroundColor: _tealPrimary,
+            floatingActionButton: FloatingActionButton.extended(
+                onPressed: () => Navigator.push(context, MaterialPageRoute(
+                    builder: (_) => const DetailPengeluaranPage(mode: PengeluaranMode.add),
+                )),
+                backgroundColor: _teal,
+                foregroundColor: Colors.white,
                 elevation: 2,
-                child: const Icon(Icons.add_rounded, color: Colors.white, size: 24),
+                icon: const Icon(Icons.add_rounded, size: 20),
+                label: const Text('Tambah', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
             ),
         );
     }
 
-    Widget _buildKuantitasOverviewCard({required String total, required String nota}) {
+    List<Map<String, dynamic>> _parseExpenses(AsyncSnapshot<DatabaseEvent> snap) {
+        final list = <Map<String, dynamic>>[];
+        if (!snap.hasData || snap.data!.snapshot.value == null) return list;
+        final raw = snap.data!.snapshot.value as Map<dynamic, dynamic>;
+        raw.forEach((key, val) {
+            if (val is! Map) return;
+            if (val['is_hidden'] == true) return;
+            final amt = int.tryParse((val['amount'] ?? 0).toString().replaceAll(RegExp(r'[^\d]'), '')) ?? 0;
+            list.add({
+                'id': key.toString(),
+                'title': (val['title'] ?? val['description'] ?? 'Pengeluaran').toString(),
+                'amount': amt,
+                'date': (val['date'] ?? '-').toString(),
+                'category': (val['category'] ?? '').toString(),
+                'kategori_kustom': (val['kategori_kustom'] ?? '').toString(),
+                'toko': (val['toko'] ?? '').toString(),
+                'nomor_nota': (val['nomor_nota'] ?? '').toString(),
+                'catatan': (val['catatan'] ?? '').toString(),
+                'has_nota': val['has_nota'] == true,
+                'nota_url': (val['nota_url'] ?? '').toString(),
+                'is_routine': val['is_routine'] == true,
+                'room_id': (val['room_id'] ?? '').toString(),
+                'room_name': (val['room_name'] ?? '').toString(),
+                'timestamp': int.tryParse((val['timestamp'] ?? 0).toString()) ?? 0,
+            });
+        });
+        list.sort((a, b) => (b['timestamp'] as int).compareTo(a['timestamp'] as int));
+        return list;
+    }
+
+    List<Map<String, dynamic>> _applyFilter(List<Map<String, dynamic>> all) {
+        return all.where((e) {
+            if (_selectedPeriod != 'Semua' && !_isInPeriod(e['timestamp'] as int, _selectedPeriod)) {
+                return false;
+            }
+            if (_selectedType == 'Rutin' && e['is_routine'] != true) return false;
+            if (_selectedType == 'Insidental' && e['is_routine'] == true) return false;
+            if (_searchQuery.isNotEmpty && !(e['title'] as String).toLowerCase().contains(_searchQuery.toLowerCase())) {
+                return false;
+            }
+            return true;
+        }).toList();
+    }
+
+    Widget _header(int totalThisMonth, int countThisMonth) {
         return Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(24.0),
-            decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(24.0), border: Border.all(color: _borderSlateLight, width: 1.2)),
-            child: Row(
-                children: [
-                    _buildStatItem('Total Operasional', total, _tealPrimary),
-                    Container(height: 32, width: 1, color: const Color(0xFFF1F5F9)),
-                    _buildStatItem('Jumlah Transaksi', nota, _textSlatePrimary),
-                ],
+            padding: const EdgeInsets.all(20),
+            decoration: BoxDecoration(
+                gradient: const LinearGradient(
+                    colors: [_teal, _tealDeep],
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                ),
+                borderRadius: BorderRadius.circular(16),
             ),
-        );
-    }
-
-    Widget _buildStatItem(String label, String value, Color color) {
-        return Expanded(
             child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                    Text(value, style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: color)),
-                    const SizedBox(height: 4),
-                    Text(label, textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: _textSlateMuted)),
+                    Text('Pengeluaran',
+                        style: TextStyle(fontSize: 13, color: Colors.white.withValues(alpha: 0.85))),
+                    const SizedBox(height: 2),
+                    Text('Bulan ini',
+                        style: TextStyle(fontSize: 12, color: Colors.white.withValues(alpha: 0.7))),
+                    const SizedBox(height: 16),
+                    FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                            formatRupiah(totalThisMonth),
+                            style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w700, color: Colors.white, letterSpacing: -0.5),
+                        ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text('$countThisMonth transaksi',
+                        style: TextStyle(fontSize: 12, color: Colors.white.withValues(alpha: 0.8))),
                 ],
             ),
         );
     }
 
-    Widget _buildSearchSection() {
-        return Row(
-            children: [
-                Expanded(
-                    child: Container(
-                        height: 52,
-                        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14), border: Border.all(color: _borderSlateLight, width: 1.2)),
-                        child: TextField(
-                            controller: _searchController,
-                            style: TextStyle(color: _textSlatePrimary, fontSize: 15),
-                            onChanged: (val) => setState(() => _searchQuery = val),
-                            decoration: InputDecoration(
-                                hintText: 'Cari nama pengeluaran/nota...',
-                                hintStyle: TextStyle(color: _textSlateMuted.withOpacity(0.5), fontSize: 14),
-                                prefixIcon: Icon(Icons.search_rounded, color: _textSlateMuted, size: 20),
-                                border: InputBorder.none,
-                                contentPadding: const EdgeInsets.symmetric(vertical: 13),
+    Widget _iconButton({required IconData icon, required bool active, required VoidCallback onTap}) {
+        return Material(
+            color: active ? _teal : Colors.white,
+            borderRadius: BorderRadius.circular(10),
+            child: InkWell(
+                onTap: onTap,
+                borderRadius: BorderRadius.circular(10),
+                child: Container(
+                    width: 44, height: 44,
+                    decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: active ? _teal : _border),
+                    ),
+                    alignment: Alignment.center,
+                    child: Icon(icon, size: 20, color: active ? Colors.white : _textMuted),
+                ),
+            ),
+        );
+    }
+
+    Widget _searchField() {
+        if (!_isSearchVisible) {
+            return Container(
+                height: 44,
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: _border),
+                ),
+                alignment: Alignment.centerLeft,
+                child: Text(
+                    _searchQuery.isEmpty ? 'Cari pengeluaran' : _searchQuery,
+                    style: TextStyle(fontSize: 14, color: _searchQuery.isEmpty ? _textMuted : _textBody),
+                ),
+            );
+        }
+        return Container(
+            height: 44,
+            decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: _border),
+            ),
+            child: TextField(
+                controller: _searchController,
+                autofocus: true,
+                onChanged: (v) => setState(() => _searchQuery = v),
+                style: const TextStyle(fontSize: 14, color: _textBody),
+                decoration: const InputDecoration(
+                    hintText: 'Cari pengeluaran',
+                    hintStyle: TextStyle(fontSize: 14, color: _textMuted),
+                    prefixIcon: Icon(Icons.search_rounded, size: 18, color: _textMuted),
+                    border: InputBorder.none,
+                    contentPadding: EdgeInsets.symmetric(vertical: 12),
+                ),
+            ),
+        );
+    }
+
+    Widget _periodChips() {
+        const options = ['Semua', 'Bulan Ini', 'Bulan Lalu', 'Tahun Ini'];
+        return SizedBox(
+            height: 38,
+            child: ListView.builder(
+                scrollDirection: Axis.horizontal,
+                itemCount: options.length,
+                itemBuilder: (_, i) {
+                    final o = options[i];
+                    final active = _selectedPeriod == o;
+                    return Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: Material(
+                            color: active ? _teal : const Color(0xFFF3F4F6),
+                            borderRadius: BorderRadius.circular(20),
+                            child: InkWell(
+                                onTap: () => setState(() => _selectedPeriod = o),
+                                borderRadius: BorderRadius.circular(20),
+                                child: Padding(
+                                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                                    child: Center(
+                                        child: Text(o, style: TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+                                            color: active ? Colors.white : const Color(0xFF4B5563),
+                                        )),
+                                    ),
+                                ),
                             ),
                         ),
-                    ),
-                ),
-                IconButton(icon: Icon(Icons.close_rounded, color: _textSlateMuted), onPressed: () => setState(() { _searchController.clear(); _searchQuery = ''; _isSearchVisible = false; })),
-            ],
+                    );
+                },
+            ),
         );
     }
 
-    Widget _buildFilterChipsRow() {
-        final periods = ['Semua', 'Bulan Ini', 'Bulan Lalu'];
+    Widget _typeChips() {
+        const options = ['Semua', 'Rutin', 'Insidental'];
         return Row(
-            children: [
-                Expanded(
-                    child: SizedBox(
-                        height: 42,
-                        child: ListView.builder(
-                            scrollDirection: Axis.horizontal,
-                            itemCount: periods.length,
-                            itemBuilder: (context, index) {
-                                final prd = periods[index];
-                                final isActive = _selectedPeriod == prd;
-                                return Padding(
-                                    padding: const EdgeInsets.only(right: 8),
-                                    child: Material(
-                                        color: isActive ? _tealPrimary : Colors.white,
-                                        borderRadius: BorderRadius.circular(12),
-                                        child: InkWell(
-                                            onTap: () => setState(() => _selectedPeriod = prd),
-                                            borderRadius: BorderRadius.circular(12),
-                                            child: Container(
-                                                padding: const EdgeInsets.symmetric(horizontal: 16),
-                                                alignment: Alignment.center,
-                                                decoration: BoxDecoration(borderRadius: BorderRadius.circular(12), border: Border.all(color: isActive ? _tealPrimary : _borderSlateLight)),
-                                                child: Text(prd, style: TextStyle(fontSize: 13, color: isActive ? Colors.white : _textSlatePrimary, fontWeight: isActive ? FontWeight.bold : FontWeight.normal)),
-                                            ),
-                                        ),
-                                    ),
-                                );
-                            },
+            children: options.map((o) {
+                final active = _selectedType == o;
+                return Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: GestureDetector(
+                        onTap: () => setState(() => _selectedType = o),
+                        child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                            decoration: BoxDecoration(
+                                color: active ? const Color(0xFFF0FDFA) : Colors.white,
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(color: active ? _teal : _border),
+                            ),
+                            child: Text(o, style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+                                color: active ? _teal : _textMuted,
+                            )),
                         ),
                     ),
-                ),
-                IconButton(icon: Icon(Icons.close_rounded, color: _textSlateMuted), onPressed: () => setState(() => _isFilterVisible = false)),
-            ],
+                );
+            }).toList(),
         );
     }
 
-    Widget _buildExpenseCard(Map<String, dynamic> item) {
-        return Container(
-            margin: const EdgeInsets.only(bottom: 12),
-            padding: const EdgeInsets.all(20.0),
-            decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(24), border: Border.all(color: _borderSlateLight, width: 1.2)),
-            child: Row(
-                children: [
-                    Expanded(
-                        child: Column(
+    Widget _card(Map<String, dynamic> item) {
+        return Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Material(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(12),
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                    onTap: () => _showDetailBottomSheet(item),
+                    child: Container(
+                        padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 16),
+                        decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: _border),
+                        ),
+                        child: Row(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                                Text(item['keperluan'], style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500, color: _textSlatePrimary), maxLines: 1, overflow: TextOverflow.ellipsis),
-                                const SizedBox(height: 4),
-                                Text(item['tanggal'], style: TextStyle(fontSize: 13, color: _textSlateMuted)),
+                                Expanded(
+                                    child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                            Row(
+                                                children: [
+                                                    Expanded(
+                                                        child: Text(
+                                                            item['title'] ?? '-',
+                                                            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: _text),
+                                                            maxLines: 1, overflow: TextOverflow.ellipsis,
+                                                        ),
+                                                    ),
+                                                    if (item['is_routine'] == true) ...[
+                                                        const SizedBox(width: 6),
+                                                        _badge('RUTIN', _amber),
+                                                    ],
+                                                ],
+                                            ),
+                                            const SizedBox(height: 3),
+                                            Row(
+                                                children: [
+                                                    Flexible(
+                                                        child: Text(
+                                                            (item['room_name'] ?? '').toString().isNotEmpty
+                                                                ? 'Kamar ${item['room_name']} · ${item['date']}'
+                                                                : item['date'] ?? '-',
+                                                            style: const TextStyle(fontSize: 12, color: _textMuted),
+                                                            maxLines: 1, overflow: TextOverflow.ellipsis,
+                                                        ),
+                                                    ),
+                                                    const SizedBox(width: 4),
+                                                    const Icon(Icons.chevron_right_rounded, size: 16, color: _textMuted),
+                                                ],
+                                            ),
+                                        ],
+                                    ),
+                                ),
+                                const SizedBox(width: 10),
+                                Text(
+                                    formatRupiah(item['amount'] ?? 0),
+                                    style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: _textBody),
+                                ),
                             ],
                         ),
                     ),
-                    const SizedBox(width: 12),
-                    Text(item['nominal_str'], style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: _textSlatePrimary)),
-                    const SizedBox(width: 8),
-                    IconButton(
-                        icon: const Icon(Icons.arrow_forward_ios_rounded, size: 12, color: Color(0xFF94A3B8)),
-                        onPressed: () => _showDetailBottomSheet(item),
+                ),
+            ),
+        );
+    }
+
+    Widget _emptyState() {
+        return Padding(
+            padding: const EdgeInsets.symmetric(vertical: 60, horizontal: 24),
+            child: Column(
+                children: [
+                    Icon(Icons.receipt_long_outlined, size: 40, color: _textMuted.withValues(alpha: 0.5)),
+                    const SizedBox(height: 12),
+                    const Text('Belum ada pengeluaran',
+                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: _text)),
+                    const SizedBox(height: 4),
+                    Text(
+                        _searchQuery.isNotEmpty || _selectedType != 'Semua' || _selectedPeriod != 'Semua'
+                            ? 'Coba ubah filter atau kata kunci.'
+                            : 'Tambahkan pengeluaran lewat tombol di bawah.',
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(fontSize: 13, color: _textMuted),
                     ),
                 ],
             ),

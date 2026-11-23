@@ -42,3 +42,7 @@ app.*.map.json
 /android/app/profile
 /android/app/release
 .trashed-*
+
+# Manual backup files (bukan .bak.* p3-patch)
+*.pre_routine
+*.pre_redesign

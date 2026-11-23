@@ -2,18 +2,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_database/firebase_database.dart';
+import 'package:image_picker/image_picker.dart';
+import '../../services/cloudinary_service.dart';
 
 enum PengeluaranMode { add, view, edit }
 
 class DetailPengeluaranPage extends StatefulWidget {
     final PengeluaranMode mode;
     final Map<String, dynamic>? pengeluaran;
-
-    const DetailPengeluaranPage({
-        Key? key,
-        required this.mode,
-        this.pengeluaran,
-    }) : super(key: key);
+    const DetailPengeluaranPage({super.key, required this.mode, this.pengeluaran});
 
     @override
     State<DetailPengeluaranPage> createState() => _DetailPengeluaranPageState();
@@ -22,70 +19,101 @@ class DetailPengeluaranPage extends StatefulWidget {
 class _DetailPengeluaranPageState extends State<DetailPengeluaranPage> {
     final _formKey = GlobalKey<FormState>();
     late PengeluaranMode _currentMode;
+    bool _isSaving = false;
 
-    final Color _tealPrimary = const Color(0xFF0F766E);
-    final Color _textSlatePrimary = const Color(0xFF0F172A);
-    final Color _textSlateMuted = const Color(0xFF64748B);
-    final Color _borderSlateLight = const Color(0xFFCFD8DC);
-    final Color _errorColor = const Color(0xFFEF4444);
+    static const Color _teal = Color(0xFF0F766E);
+    static const Color _text = Color(0xFF111827);
+    static const Color _textBody = Color(0xFF1F2937);
+    static const Color _textMuted = Color(0xFF6B7280);
+    static const Color _border = Color(0xFFE5E7EB);
+    static const Color _bg = Color(0xFFECEFF1);
+    static const Color _error = Color(0xFFDC2626);
 
-    final TextEditingController _namaController = TextEditingController();
-    final TextEditingController _nominalController = TextEditingController();
-    final TextEditingController _tanggalController = TextEditingController();
-    final TextEditingController _tokoController = TextEditingController();
-    final TextEditingController _notaController = TextEditingController();
-    final TextEditingController _catatanController = TextEditingController();
-    final TextEditingController _kategoriBaruController = TextEditingController(); 
+    final _namaController = TextEditingController();
+    final _nominalController = TextEditingController();
+    final _tanggalController = TextEditingController();
+    final _tokoController = TextEditingController();
+    final _notaController = TextEditingController();
+    final _catatanController = TextEditingController();
+    final _kategoriBaruController = TextEditingController();
 
     String? _selectedKategori;
-    bool _hasReceiptPhoto = false;
-    bool _isKategoriLainnyaSelected = false; 
+    bool _isKategoriLainnyaSelected = false;
+    bool _isRoutine = false;
+    String? _selectedRoomId;
+    String? _selectedRoomName;
 
-    final List<String> _daftarKategori = [
-        'Perawatan Bangunan',
-        'Utilitas',
-        'Operasional',
-        'Perlengkapan',
-        'Lainnya'
-    ];
+    Uint8List? _pickedBytes;
+    String _notaUrl = '';
+    final _picker = ImagePicker();
 
-    bool get _isReadOnly => _currentMode == PengeluaranMode.view;
-    final String _currentUid = FirebaseAuth.instance.currentUser?.uid ?? '';
+    final _kategoriList = ['Perawatan Bangunan', 'Utilitas', 'Operasional', 'Perlengkapan', 'Lainnya'];
+    final _uid = FirebaseAuth.instance.currentUser?.uid ?? '';
+
+    List<Map<String, dynamic>> _rooms = [];
 
     @override
     void initState() {
         super.initState();
         _currentMode = widget.mode;
-        _populateData();
+        _populate();
+        _loadRooms();
     }
 
-    void _populateData() {
-        if (widget.pengeluaran != null) {
-            // Petakan key dari daftar_pengeluaran_page (keperluan & nominal_raw) ke form pengeluaran asli
-            _namaController.text = widget.pengeluaran!['keperluan'] ?? widget.pengeluaran!['nama'] ?? '';
-            
-            final dynamic rawNominal = widget.pengeluaran!['nominal'] ?? widget.pengeluaran!['amount'] ?? '';
-            _nominalController.text = rawNominal.toString();
-            
-            _tanggalController.text = widget.pengeluaran!['tanggal'] ?? '';
-            _tokoController.text = widget.pengeluaran!['toko'] ?? '';
-            _notaController.text = widget.pengeluaran!['nomor_nota'] ?? '';
-            _catatanController.text = widget.pengeluaran!['catatan'] ?? '';
+    bool get _isReadOnly => _currentMode == PengeluaranMode.view;
 
-            final String? kat = widget.pengeluaran!['kategori'];
-            if (_daftarKategori.contains(kat)) {
-                _selectedKategori = kat;
-                if (kat == 'Lainnya') {
-                    _isKategoriLainnyaSelected = true;
-                    _kategoriBaruController.text = widget.pengeluaran!['kategori_kustom'] ?? '';
-                }
-            } else if (kat != null && kat.isNotEmpty) {
-                _selectedKategori = 'Lainnya';
+    void _populate() {
+        final p = widget.pengeluaran;
+        if (p == null) return;
+        _namaController.text = (p['title'] ?? p['keperluan'] ?? '').toString();
+        final rawNominal = p['amount'] ?? p['nominal'] ?? 0;
+        final nominal = rawNominal is int ? rawNominal : (int.tryParse(rawNominal.toString().replaceAll(RegExp(r'[^\d]'), '')) ?? 0);
+        _nominalController.text = _formatThousands(nominal);
+        _tanggalController.text = (p['date'] ?? p['tanggal'] ?? '').toString();
+        _tokoController.text = (p['toko'] ?? '').toString();
+        _notaController.text = (p['nomor_nota'] ?? '').toString();
+        _catatanController.text = (p['catatan'] ?? '').toString();
+        _isRoutine = p['is_routine'] == true;
+        _selectedRoomId = (p['room_id'] ?? '').toString().isEmpty ? null : p['room_id'].toString();
+        _selectedRoomName = (p['room_name'] ?? '').toString().isEmpty ? null : p['room_name'].toString();
+        final notaUrl = (p['nota_url'] ?? '').toString();
+        if (notaUrl.startsWith('http')) _notaUrl = notaUrl;
+
+        final kat = (p['category'] ?? p['kategori'] ?? '').toString();
+        if (_kategoriList.contains(kat)) {
+            _selectedKategori = kat;
+            if (kat == 'Lainnya') {
                 _isKategoriLainnyaSelected = true;
-                _kategoriBaruController.text = kat;
+                _kategoriBaruController.text = (p['kategori_kustom'] ?? '').toString();
             }
-            _hasReceiptPhoto = widget.pengeluaran!['has_nota'] ?? false;
+        } else if (kat.isNotEmpty) {
+            _selectedKategori = 'Lainnya';
+            _isKategoriLainnyaSelected = true;
+            _kategoriBaruController.text = kat;
         }
+    }
+
+    Future<void> _loadRooms() async {
+        try {
+            final snap = await FirebaseDatabase.instance.ref('users_data/$_uid/rooms').get();
+            final list = <Map<String, dynamic>>[];
+            if (snap.exists && snap.value is Map) {
+                (snap.value as Map<dynamic, dynamic>).forEach((key, val) {
+                    if (val is Map) {
+                        list.add({
+                            'room_id': key.toString(),
+                            'room_name': (val['room_name'] ?? '-').toString(),
+                        });
+                    }
+                });
+                list.sort((a, b) => (a['room_name'] as String).compareTo(b['room_name'] as String));
+            }
+            if (mounted) setState(() => _rooms = list);
+        } catch (_) {}
+    }
+
+    String _formatThousands(int v) {
+        return v.toString().replaceAllMapped(RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'), (m) => '${m[1]}.');
     }
 
     @override
@@ -102,290 +130,295 @@ class _DetailPengeluaranPageState extends State<DetailPengeluaranPage> {
 
     Future<void> _selectTanggal() async {
         if (_isReadOnly) return;
-        DateTime? picked = await showDatePicker(
+        final picked = await showDatePicker(
             context: context,
             initialDate: DateTime.now(),
-            firstDate: DateTime(2020),
+            firstDate: DateTime(2000),
             lastDate: DateTime(2030),
-            locale: const Locale('id', 'ID'), 
-            confirmText: 'PILIH',
-            cancelText: 'BATAL',
-            helpText: 'PILIH TANGGAL NOTA',
-            builder: (context, child) {
-                return Theme(
-                    data: Theme.of(context).copyWith(
-                        colorScheme: ColorScheme.light(
-                            primary: _tealPrimary,
-                            onPrimary: Colors.white,
-                            onSurface: _textSlatePrimary,
-                        ),
-                    ),
-                    child: child!,
-                );
-            },
+            locale: const Locale('id', 'ID'),
         );
-        if (picked != null) {
-            setState(() {
-                _tanggalController.text = "${picked.day} ${_getNamaBulan(picked.month)} ${picked.year}";
-            });
-        }
-    }
-
-    String _getNamaBulan(int month) {
+        if (picked == null) return;
         const bulan = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
-        return bulan[month - 1];
+        setState(() => _tanggalController.text = '${picked.day} ${bulan[picked.month - 1]} ${picked.year}');
     }
 
-    void _simulatePhotoSelection() {
+    Future<void> _pickImage(ImageSource source) async {
+        try {
+            final picked = await _picker.pickImage(source: source, imageQuality: 70, maxWidth: 1600, maxHeight: 1600);
+            if (picked == null) return;
+            final bytes = await picked.readAsBytes();
+            if (!mounted) return;
+            setState(() => _pickedBytes = bytes);
+        } catch (_) {
+            _snack('Gagal memproses foto', _error);
+        }
+    }
+
+    void _showImageSource() {
         if (_isReadOnly) return;
-        setState(() {
-            _hasReceiptPhoto = true;
-        });
-        ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-                content: const Text('Foto nota berhasil dilampirkan'),
-                backgroundColor: _tealPrimary,
-                duration: const Duration(seconds: 2),
-            ),
-        );
-    }
-
-    void _handlePrimaryButtonAction() async {
-        if (_isReadOnly) {
-            setState(() {
-                _currentMode = PengeluaranMode.edit;
-            });
-        } else {
-            if (_formKey.currentState!.validate()) {
-                final String kategoriFinal = _isKategoriLainnyaSelected ? _kategoriBaruController.text.trim() : _selectedKategori!;
-                final int nominalRaw = int.tryParse(_nominalController.text.replaceAll('.', '')) ?? 0;
-
-                final DatabaseReference dbRef = FirebaseDatabase.instance.ref();
-                
-                final Map<String, dynamic> payload = {
-                    'title': _namaController.text.trim(),
-                    'amount': nominalRaw,
-                    'date': _tanggalController.text.trim(),
-                    'category': _selectedKategori,
-                    'kategori_kustom': _isKategoriLainnyaSelected ? _kategoriBaruController.text.trim() : '',
-                    'toko': _tokoController.text.trim(),
-                    'nomor_nota': _notaController.text.trim(),
-                    'catatan': _catatanController.text.trim(),
-                    'has_nota': _hasReceiptPhoto,
-                    'updated_at': ServerValue.timestamp,
-                };
-
-                try {
-                    if (_currentMode == PengeluaranMode.add) {
-                        final String? newKey = dbRef.child('users_data/$_currentUid/expenses').push().key;
-                        if (newKey != null) {
-                            payload['timestamp'] = ServerValue.timestamp;
-                            payload['is_hidden'] = false;
-                            await dbRef.child('users_data/$_currentUid/expenses/$newKey').set(payload);
-                        }
-                    } else {
-                        final String? expenseId = widget.pengeluaran?['id'];
-                        if (expenseId != null) {
-                            await dbRef.child('users_data/$_currentUid/expenses/$expenseId').update(payload);
-                        }
-                    }
-
-                    final String pesanSukses = _currentMode == PengeluaranMode.add
-                            ? 'Data pengeluaran berhasil ditambahkan'
-                            : 'Perubahan data pengeluaran disimpan';
-
-                    if (mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                                content: Text('$pesanSukses ($kategoriFinal)'),
-                                backgroundColor: _tealPrimary,
-                            ),
-                        );
-                        Navigator.pop(context);
-                    }
-                } catch (e) {
-                    if (mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(content: Text("❌ Gagal menyimpan data riil: $e"), backgroundColor: _errorColor),
-                        );
-                    }
-                }
-            }
-        }
-    }
-
-    @override
-    Widget build(BuildContext context) {
-        String appBarTitle = 'Tambah Pengeluaran';
-        if (_currentMode == PengeluaranMode.view) {
-            appBarTitle = 'Detail Pengeluaran';
-        } else if (_currentMode == PengeluaranMode.edit) {
-            appBarTitle = 'Edit Pengeluaran';
-        }
-
-        return Scaffold(
-            backgroundColor: const Color(0xFFECEFF1), 
-            appBar: AppBar(
-                backgroundColor: Colors.white,
-                elevation: 0,
-                scrolledUnderElevation: 0,
-                leading: IconButton(
-                    icon: Icon(Icons.arrow_back_ios_new_rounded, color: _textSlatePrimary, size: 18),
-                    onPressed: () => Navigator.pop(context),
-                ),
-                title: Text(
-                    appBarTitle,
-                    style: TextStyle(color: _textSlatePrimary, fontSize: 18, fontWeight: FontWeight.bold),
-                ),
-                centerTitle: true,
-                bottom: const PreferredSize(
-                    preferredSize: Size.fromHeight(1),
-                    child: Divider(height: 1, color: Color(0xFFF1F5F9)),
-                ),
-            ),
-            body: SafeArea(
+        showModalBottomSheet(
+            context: context,
+            backgroundColor: Colors.white,
+            shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(16))),
+            builder: (_) => SafeArea(
                 child: Column(
+                    mainAxisSize: MainAxisSize.min,
                     children: [
-                        Expanded(
-                            child: Form(
-                                key: _formKey,
-                                child: ListView(
-                                    padding: const EdgeInsets.all(24),
-                                    physics: const AlwaysScrollableScrollPhysics(),
-                                    children: [
-                                        _buildCardWrapper(
-                                            child: Column(
-                                                crossAxisAlignment: CrossAxisAlignment.start,
-                                                children: [
-                                                    const Text('Informasi Utama', style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Color(0xFF0F172A))),
-                                                    const SizedBox(height: 16),
-                                                    _buildTextField(
-                                                        controller: _namaController,
-                                                        label: 'Nama Pengeluaran',
-                                                        hint: 'Contoh: Perbaikan Atap Kamar 102',
-                                                        isMandatory: true,
-                                                        validator: (val) => val == null || val.trim().isEmpty ? 'Nama pengeluaran wajib diisi' : null,
-                                                    ),
-                                                    const SizedBox(height: 16),
-                                                    _buildTextField(
-                                                        controller: _nominalController,
-                                                        label: 'Nominal Biaya',
-                                                        hint: '0',
-                                                        isMandatory: true,
-                                                        keyboardType: TextInputType.number,
-                                                        prefix: Padding(
-                                                            padding: const EdgeInsets.only(right: 8.0),
-                                                            child: Text('Rp', style: TextStyle(color: _textSlatePrimary, fontSize: 15, fontWeight: FontWeight.bold)),
-                                                        ),
-                                                        inputFormatters: [_CurrencyFormatFormatter()],
-                                                        validator: (val) => val == null || val.isEmpty ? 'Nominal wajib diisi' : null,
-                                                    ),
-                                                    const SizedBox(height: 16),
-                                                    _buildTanggalField(),
-                                                    const SizedBox(height: 16),
-                                                    _buildDropdownField(
-                                                        label: 'Kategori Pengeluaran',
-                                                        hint: 'Pilih kategori',
-                                                        value: _selectedKategori,
-                                                        items: _daftarKategori,
-                                                        isMandatory: true,
-                                                        validator: (val) => val == null ? 'Kategori wajib dipilih' : null,
-                                                        onChanged: (val) {
-                                                            setState(() {
-                                                                _selectedKategori = val;
-                                                                _isKategoriLainnyaSelected = (val == 'Lainnya');
-                                                            });
-                                                        },
-                                                    ),
-                                                    if (_isKategoriLainnyaSelected) ...[
-                                                        const SizedBox(height: 16),
-                                                        _buildTextField(
-                                                            controller: _kategoriBaruController,
-                                                            label: 'Nama Kategori Baru',
-                                                            hint: 'Contoh: Pajak Bumi Bangunan',
-                                                            isMandatory: true,
-                                                            validator: (val) => val == null || val.trim().isEmpty ? 'Nama kategori baru wajib diisi' : null,
-                                                        ),
-                                                    ],
-                                                ],
-                                            ),
-                                        ),
-                                        const SizedBox(height: 16),
-
-                                        _buildCardWrapper(
-                                            child: Column(
-                                                crossAxisAlignment: CrossAxisAlignment.start,
-                                                children: [
-                                                    const Text('Detail Tambahan', style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Color(0xFF0F172A))),
-                                                    const SizedBox(height: 16),
-                                                    _buildTextField(
-                                                        controller: _tokoController,
-                                                        label: 'Nama Toko / Vendor',
-                                                        hint: 'Contoh: TB Sinar Maju',
-                                                        isMandatory: false,
-                                                    ),
-                                                    const SizedBox(height: 16),
-                                                    _buildTextField(
-                                                        controller: _notaController,
-                                                        label: 'Nomor Nota Fisik',
-                                                        hint: 'Contoh: INV-98742',
-                                                        isMandatory: false,
-                                                    ),
-                                                    const SizedBox(height: 16),
-                                                    _buildTextField(
-                                                        controller: _catatanController,
-                                                        label: 'Catatan Keterangan',
-                                                        hint: 'Masukkan keterangan tambahan jika ada...',
-                                                        isMandatory: false,
-                                                        maxLines: 3,
-                                                    ),
-                                                ],
-                                            ),
-                                        ),
-                                        const SizedBox(height: 16),
-
-                                        _buildCardWrapper(
-                                            child: Column(
-                                                crossAxisAlignment: CrossAxisAlignment.start,
-                                                children: [
-                                                    const Text('Bukti Pembelian', style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Color(0xFF0F172A))),
-                                                    const SizedBox(height: 14),
-                                                    _buildBuktiPengeluaranContent(),
-                                                ],
-                                            ),
-                                        ),
-                                    ],
-                                ),
-                            ),
+                        ListTile(
+                            leading: const Icon(Icons.camera_alt_outlined, color: _teal),
+                            title: const Text('Ambil dari Kamera'),
+                            onTap: () { Navigator.pop(context); _pickImage(ImageSource.camera); },
                         ),
-                        _buildStickyFooter(),
+                        ListTile(
+                            leading: const Icon(Icons.photo_library_outlined, color: _teal),
+                            title: const Text('Pilih dari Galeri'),
+                            onTap: () { Navigator.pop(context); _pickImage(ImageSource.gallery); },
+                        ),
                     ],
                 ),
             ),
         );
     }
 
-    Widget _buildCardWrapper({required Widget child}) {
-        return Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(20.0),
-            decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(20.0),
-                border: Border.all(color: _borderSlateLight, width: 1),
+    Future<void> _handlePrimaryButtonAction() async {
+        if (_isSaving) return;
+        if (_isReadOnly) {
+            setState(() => _currentMode = PengeluaranMode.edit);
+            return;
+        }
+
+        if (!_formKey.currentState!.validate()) return;
+        final nominalRaw = int.tryParse(_nominalController.text.replaceAll('.', '')) ?? 0;
+        if (nominalRaw <= 0) {
+            _snack('Nominal tidak valid', _error);
+            return;
+        }
+
+        setState(() => _isSaving = true);
+        try {
+            String finalNotaUrl = _notaUrl;
+            if (_pickedBytes != null) {
+                final url = await CloudinaryService.uploadImage(
+                    _pickedBytes!,
+                    folder: 'griya/expense_receipts/$_uid',
+                    publicId: 'NOTA_${DateTime.now().millisecondsSinceEpoch}',
+                );
+                if (url == null) {
+                    if (!mounted) return;
+                    setState(() => _isSaving = false);
+                    _snack('Gagal upload foto nota', _error);
+                    return;
+                }
+                finalNotaUrl = url;
+            }
+
+            final dbRef = FirebaseDatabase.instance.ref();
+            final payload = <String, dynamic>{
+                'title': _namaController.text.trim(),
+                'amount': nominalRaw,
+                'date': _tanggalController.text.trim(),
+                'category': _selectedKategori,
+                'kategori_kustom': _isKategoriLainnyaSelected ? _kategoriBaruController.text.trim() : '',
+                'toko': _tokoController.text.trim(),
+                'nomor_nota': _notaController.text.trim(),
+                'catatan': _catatanController.text.trim(),
+                'has_nota': finalNotaUrl.isNotEmpty,
+                'nota_url': finalNotaUrl,
+                'is_routine': _isRoutine,
+                'room_id': _selectedRoomId ?? '',
+                'room_name': _selectedRoomName ?? '',
+                'updated_at': ServerValue.timestamp,
+            };
+
+            if (_currentMode == PengeluaranMode.add) {
+                final newKey = dbRef.child('users_data/$_uid/expenses').push().key;
+                if (newKey == null) {
+                    if (!mounted) return;
+                    setState(() => _isSaving = false);
+                    return;
+                }
+                payload['timestamp'] = ServerValue.timestamp;
+                payload['is_hidden'] = false;
+                await dbRef.child('users_data/$_uid/expenses/$newKey').set(payload);
+            } else {
+                final id = widget.pengeluaran?['id'];
+                if (id != null) {
+                    await dbRef.child('users_data/$_uid/expenses/$id').update(payload);
+                }
+            }
+
+            if (!mounted) return;
+            _snack(_currentMode == PengeluaranMode.add ? 'Pengeluaran ditambahkan' : 'Perubahan disimpan', _teal);
+            Navigator.pop(context);
+        } catch (e) {
+            debugPrint('Save expense error: $e');
+            if (!mounted) return;
+            setState(() => _isSaving = false);
+            _snack('Gagal menyimpan. Coba lagi.', _error);
+        }
+    }
+
+    void _snack(String msg, Color color) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg), backgroundColor: color));
+    }
+
+    @override
+    Widget build(BuildContext context) {
+        String title = 'Tambah Pengeluaran';
+        if (_currentMode == PengeluaranMode.view) title = 'Detail Pengeluaran';
+        if (_currentMode == PengeluaranMode.edit) title = 'Edit Pengeluaran';
+
+        return Scaffold(
+            backgroundColor: _bg,
+            appBar: AppBar(
+                backgroundColor: Colors.white,
+                elevation: 0,
+                scrolledUnderElevation: 0,
+                leading: IconButton(
+                    icon: const Icon(Icons.arrow_back_ios_new_rounded, color: _text, size: 18),
+                    onPressed: () => Navigator.pop(context),
+                ),
+                title: Text(title, style: const TextStyle(color: _text, fontSize: 17, fontWeight: FontWeight.w600)),
+                centerTitle: true,
             ),
-            child: child,
+            body: SafeArea(
+                child: Form(
+                    key: _formKey,
+                    child: Column(
+                        children: [
+                            Expanded(
+                                child: ListView(
+                                    padding: const EdgeInsets.all(16),
+                                    physics: const BouncingScrollPhysics(),
+                                    children: [
+                                        _card(title: 'Informasi Utama', children: [
+                                            _field(_namaController, 'Nama pengeluaran', 'Contoh: Perbaikan atap', required: true,
+                                                validator: (v) => (v == null || v.trim().isEmpty) ? 'Wajib diisi' : null),
+                                            const SizedBox(height: 14),
+                                            _field(_nominalController, 'Nominal (Rp)', '0', required: true,
+                                                keyboard: TextInputType.number,
+                                                formatters: [_ThousandsFormatter()],
+                                                validator: (v) {
+                                                    final clean = (v ?? '').replaceAll('.', '');
+                                                    if ((int.tryParse(clean) ?? 0) <= 0) return 'Nominal wajib diisi';
+                                                    return null;
+                                                }),
+                                            const SizedBox(height: 14),
+                                            _fieldTanggal(),
+                                            const SizedBox(height: 14),
+                                            _dropdownKategori(),
+                                        ]),
+                                        const SizedBox(height: 14),
+                                        _card(title: 'Klasifikasi', children: [
+                                            SwitchListTile.adaptive(
+                                                contentPadding: EdgeInsets.zero,
+                                                title: const Text('Pengeluaran Rutin', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500)),
+                                                subtitle: const Text('Biaya bulanan (listrik, air, internet, dll)', style: TextStyle(fontSize: 12, color: _textMuted)),
+                                                value: _isRoutine,
+                                                activeThumbColor: _teal,
+                                                onChanged: _isReadOnly ? null : (v) => setState(() => _isRoutine = v),
+                                            ),
+                                            const Divider(height: 20),
+                                            _dropdownRoom(),
+                                        ]),
+                                        const SizedBox(height: 14),
+                                        _card(title: 'Detail Tambahan', children: [
+                                            _field(_tokoController, 'Toko / Vendor', 'Contoh: TB Sinar Maju'),
+                                            const SizedBox(height: 14),
+                                            _field(_notaController, 'Nomor nota', 'Contoh: INV-98742'),
+                                            const SizedBox(height: 14),
+                                            _field(_catatanController, 'Catatan', 'Keterangan tambahan...', maxLines: 3),
+                                        ]),
+                                        const SizedBox(height: 14),
+                                        _card(title: 'Bukti Pembelian', subtitle: 'Opsional', children: [
+                                            _buktiContent(),
+                                        ]),
+                                    ],
+                                ),
+                            ),
+                            _footer(),
+                        ],
+                    ),
+                ),
+            ),
         );
     }
 
-    Widget _buildTanggalField() {
+    Widget _card({required String title, String? subtitle, required List<Widget> children}) {
+        return Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(18),
+            decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: _border),
+            ),
+            child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                    Row(
+                        children: [
+                            Text(title, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: _text)),
+                            if (subtitle != null) ...[
+                                const SizedBox(width: 6),
+                                Text(subtitle, style: const TextStyle(fontSize: 12, color: _textMuted)),
+                            ],
+                        ],
+                    ),
+                    const SizedBox(height: 14),
+                    ...children,
+                ],
+            ),
+        );
+    }
+
+    Widget _field(TextEditingController c, String label, String hint, {bool required = false, TextInputType? keyboard, List<TextInputFormatter>? formatters, String? Function(String?)? validator, int maxLines = 1}) {
         return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
                 Row(
                     children: [
-                        Text('Tanggal Transaksi', style: TextStyle(color: _textSlateMuted, fontSize: 13, fontWeight: FontWeight.bold)),
-                        Text(' *', style: TextStyle(color: _errorColor, fontSize: 13, fontWeight: FontWeight.bold)),
+                        Text(label, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: _textMuted)),
+                        if (required) const Text(' *', style: TextStyle(fontSize: 13, color: _error, fontWeight: FontWeight.w600)),
+                    ],
+                ),
+                const SizedBox(height: 6),
+                TextFormField(
+                    controller: c,
+                    keyboardType: keyboard,
+                    inputFormatters: formatters,
+                    validator: validator,
+                    maxLines: maxLines,
+                    style: const TextStyle(fontSize: 14, color: _textBody),
+                    decoration: _inputDeco(hint),
+                ),
+            ],
+        );
+    }
+
+    InputDecoration _inputDeco(String hint) {
+        return InputDecoration(
+            hintText: hint,
+            hintStyle: const TextStyle(fontSize: 14, color: _textMuted),
+            isDense: true,
+            contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+            filled: true,
+            fillColor: Colors.white,
+            enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: _border)),
+            focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: _teal, width: 1.5)),
+            errorBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: _error)),
+            focusedErrorBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: _error, width: 1.5)),
+        );
+    }
+
+    Widget _fieldTanggal() {
+        return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+                const Row(
+                    children: [
+                        Text('Tanggal', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: _textMuted)),
+                        Text(' *', style: TextStyle(fontSize: 13, color: _error, fontWeight: FontWeight.w600)),
                     ],
                 ),
                 const SizedBox(height: 6),
@@ -393,241 +426,184 @@ class _DetailPengeluaranPageState extends State<DetailPengeluaranPage> {
                     controller: _tanggalController,
                     readOnly: true,
                     onTap: _selectTanggal,
-                    validator: (val) => val == null || val.isEmpty ? 'Tanggal wajib diisi' : null,
-                    style: TextStyle(color: _isReadOnly ? _textSlateMuted : _textSlatePrimary, fontSize: 15),
-                    decoration: InputDecoration(
-                        hintText: 'Pilih tanggal pengeluaran',
-                        hintStyle: TextStyle(color: _textSlateMuted.withOpacity(0.5), fontSize: 14),
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-                        fillColor: _isReadOnly ? const Color(0xFFF1F5F9) : Colors.white,
-                        filled: true,
-                        suffixIcon: Icon(Icons.calendar_today_rounded, size: 16, color: _tealPrimary),
-                        enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: _borderSlateLight, width: 1)),
-                        disabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: _borderSlateLight.withOpacity(0.6), width: 1)),
-                        focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: _tealPrimary, width: 1.5)),
-                        errorBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: _errorColor, width: 1)),
-                        focusedErrorBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: _errorColor, width: 1.5)),
+                    validator: (v) => (v == null || v.isEmpty) ? 'Wajib diisi' : null,
+                    style: const TextStyle(fontSize: 14, color: _textBody),
+                    decoration: _inputDeco('Pilih tanggal').copyWith(
+                        suffixIcon: const Icon(Icons.calendar_today_outlined, size: 16, color: _textMuted),
                     ),
                 ),
             ],
         );
     }
 
-    Widget _buildBuktiPengeluaranContent() {
-        if (!_hasReceiptPhoto) {
-            return GestureDetector(
-                onTap: _simulatePhotoSelection,
-                child: Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 16),
-                    decoration: BoxDecoration(
-                        color: const Color(0xFFF1F5F9),
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(color: _borderSlateLight, width: 1),
-                    ),
-                    child: Column(
-                        children: [
-                            Icon(Icons.cloud_upload_outlined, size: 32, color: _tealPrimary),
-                            const SizedBox(height: 8),
-                            Text('Belum ada nota terlampir', style: TextStyle(color: _textSlatePrimary, fontSize: 14, fontWeight: FontWeight.bold)),
-                            const SizedBox(height: 2),
-                            Text(_isReadOnly ? 'Tidak ada bukti foto' : 'Ketuk di sini untuk unggah nota fisik', textAlign: TextAlign.center, style: TextStyle(color: _textSlateMuted, fontSize: 12)),
-                        ],
-                    ),
-                ),
-            );
-        } else {
-            return Container(
-                width: double.infinity,
-                decoration: BoxDecoration(
-                    color: const Color(0xFFF1F5F9),
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: _borderSlateLight),
-                ),
-                child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                        Container(
-                            height: 120,
-                            alignment: Alignment.center,
-                            child: Row(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                    Icon(Icons.receipt_long_rounded, color: _tealPrimary, size: 22),
-                                    const SizedBox(width: 8),
-                                    Text('Preview_Nota_Fisik.jpg', style: TextStyle(color: _textSlatePrimary, fontSize: 14, fontWeight: FontWeight.bold)),
-                                ],
-                            ),
-                        ),
-                        if (!_isReadOnly)
-                            GestureDetector(
-                                onTap: _simulatePhotoSelection,
-                                child: Container(
-                                    padding: const EdgeInsets.symmetric(vertical: 12),
-                                    decoration: BoxDecoration(
-                                        color: Colors.white,
-                                        borderRadius: const BorderRadius.vertical(bottom: Radius.circular(14)),
-                                        border: Border(top: BorderSide(color: _borderSlateLight)),
-                                    ),
-                                    child: Text('Ganti Lampiran Nota', textAlign: TextAlign.center, style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: _tealPrimary)),
-                                ),
-                            ),
-                    ],
-                ),
-            );
-        }
-    }
-
-    Widget _buildTextField({required TextEditingController controller, required String label, required String hint, required bool isMandatory, TextInputType keyboardType = TextInputType.text, List<TextInputFormatter>? inputFormatters, String? Function(String?)? validator, int maxLines = 1, Widget? prefix}) {
+    Widget _dropdownKategori() {
         return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-                Row(
+                const Row(
                     children: [
-                        Text(label, style: TextStyle(color: _textSlateMuted, fontSize: 13, fontWeight: FontWeight.bold)),
-                        if (isMandatory) Text(' *', style: TextStyle(color: _errorColor, fontSize: 13, fontWeight: FontWeight.bold)),
-                    ],
-                ),
-                const SizedBox(height: 6),
-                TextFormField(
-                    controller: controller,
-                    enabled: !_isReadOnly,
-                    keyboardType: keyboardType,
-                    inputFormatters: inputFormatters,
-                    validator: validator,
-                    maxLines: maxLines,
-                    style: TextStyle(color: _isReadOnly ? _textSlateMuted : _textSlatePrimary, fontSize: 15),
-                    cursorColor: _tealPrimary,
-                    decoration: InputDecoration(
-                        hintText: hint,
-                        hintStyle: TextStyle(color: _textSlateMuted.withOpacity(0.5), fontSize: 14),
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-                        fillColor: _isReadOnly ? const Color(0xFFF1F5F9) : Colors.white,
-                        filled: true,
-                        prefix: prefix,
-                        enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: _borderSlateLight, width: 1)),
-                        disabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: _borderSlateLight.withOpacity(0.6), width: 1)),
-                        focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: _tealPrimary, width: 1.5)),
-                        errorBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: _errorColor, width: 1)),
-                        focusedErrorBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: _errorColor, width: 1.5)),
-                    ),
-                ),
-            ],
-        );
-    }
-
-    Widget _buildDropdownField({required String label, required String hint, required String? value, required List<String> items, required bool isMandatory, String? Function(String?)? validator, required void Function(String?) onChanged}) {
-        return Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-                Row(
-                    children: [
-                        Text(label, style: TextStyle(color: _textSlateMuted, fontSize: 13, fontWeight: FontWeight.bold)),
-                        if (isMandatory) Text(' *', style: TextStyle(color: _errorColor, fontSize: 13, fontWeight: FontWeight.bold)),
+                        Text('Kategori', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: _textMuted)),
+                        Text(' *', style: TextStyle(fontSize: 13, color: _error, fontWeight: FontWeight.w600)),
                     ],
                 ),
                 const SizedBox(height: 6),
                 DropdownButtonFormField<String>(
-                    value: value,
-                    items: items.map((String item) {
-                        return DropdownMenuItem<String>(
-                            value: item,
-                            child: Text(item, style: TextStyle(color: _textSlatePrimary, fontSize: 15)),
-                        );
-                    }).toList(),
-                    onChanged: _isReadOnly ? null : onChanged,
-                    validator: validator,
-                    icon: Icon(Icons.keyboard_arrow_down_rounded, color: _textSlateMuted, size: 20),
-                    dropdownColor: Colors.white,
-                    style: TextStyle(color: _textSlatePrimary, fontSize: 15),
-                    decoration: InputDecoration(
-                        hintText: hint,
-                        hintStyle: TextStyle(color: _textSlateMuted.withOpacity(0.6), fontSize: 14),
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-                        fillColor: _isReadOnly ? const Color(0xFFF1F5F9) : Colors.white,
-                        filled: true,
-                        enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: _borderSlateLight, width: 1)),
-                        disabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: _borderSlateLight.withOpacity(0.6), width: 1)),
-                        focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: _tealPrimary, width: 1.5)),
-                        errorBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: _errorColor, width: 1)),
-                        focusedErrorBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: _errorColor, width: 1.5)),
-                    ),
+                    // ignore: deprecated_member_use
+                    value: _selectedKategori,
+                    isExpanded: true,
+                    hint: const Text('Pilih kategori', style: TextStyle(fontSize: 14, color: _textMuted)),
+                    items: _kategoriList.map((k) => DropdownMenuItem<String>(
+                        value: k,
+                        child: Text(k, style: const TextStyle(fontSize: 14, color: _textBody)),
+                    )).toList(),
+                    onChanged: _isReadOnly ? null : (v) {
+                        setState(() {
+                            _selectedKategori = v;
+                            _isKategoriLainnyaSelected = v == 'Lainnya';
+                        });
+                    },
+                    validator: (v) => v == null ? 'Wajib dipilih' : null,
+                    decoration: _inputDeco('Pilih kategori'),
+                ),
+                if (_isKategoriLainnyaSelected) ...[
+                    const SizedBox(height: 14),
+                    _field(_kategoriBaruController, 'Nama kategori baru', 'Contoh: Pajak', required: true,
+                        validator: (v) => (v == null || v.trim().isEmpty) ? 'Wajib diisi' : null),
+                ],
+            ],
+        );
+    }
+
+    Widget _dropdownRoom() {
+        return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+                const Text('Kaitkan ke kamar (opsional)', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: _textMuted)),
+                const SizedBox(height: 6),
+                DropdownButtonFormField<String>(
+                    // ignore: deprecated_member_use
+                    value: _selectedRoomId,
+                    isExpanded: true,
+                    hint: const Text('Tanpa kamar', style: TextStyle(fontSize: 14, color: _textMuted)),
+                    items: [
+                        const DropdownMenuItem<String>(value: null, child: Text('Tanpa kamar', style: TextStyle(fontSize: 14, color: _textMuted))),
+                        ..._rooms.map((r) => DropdownMenuItem<String>(
+                            value: r['room_id'].toString(),
+                            child: Text('Kamar ${r['room_name']}', style: const TextStyle(fontSize: 14, color: _textBody), overflow: TextOverflow.ellipsis),
+                        )),
+                    ],
+                    onChanged: _isReadOnly ? null : (v) {
+                        setState(() {
+                            _selectedRoomId = v;
+                            _selectedRoomName = _rooms.firstWhere((r) => r['room_id'] == v, orElse: () => {})['room_name']?.toString();
+                        });
+                    },
+                    decoration: _inputDeco('Pilih kamar'),
                 ),
             ],
         );
     }
 
-    Widget _buildStickyFooter() {
-        final String cancelLabel = _isReadOnly ? 'Kembali' : 'Batal';
-        final String primaryLabel = _isReadOnly ? 'Edit Data' : 'Simpan Nota';
-
-        return Container(
-            padding: const EdgeInsets.all(20),
-            decoration: BoxDecoration(
-                color: Colors.white,
-                border: Border(top: BorderSide(color: _borderSlateLight, width: 1)),
-            ),
-            child: Row(
-                children: [
-                    Expanded(
-                        child: OutlinedButton(
-                            onPressed: () => Navigator.pop(context),
-                            style: OutlinedButton.styleFrom(
-                                padding: const EdgeInsets.symmetric(vertical: 16),
-                                side: BorderSide(color: _borderSlateLight),
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                                backgroundColor: Colors.white,
-                            ),
-                            child: Text(
-                                cancelLabel,
-                                style: TextStyle(color: _textSlatePrimary, fontSize: 14, fontWeight: FontWeight.bold),
-                            ),
-                        ),
+    Widget _buktiContent() {
+        final hasImage = _pickedBytes != null || _notaUrl.isNotEmpty;
+        if (!hasImage) {
+            return GestureDetector(
+                onTap: _isReadOnly ? null : _showImageSource,
+                child: Container(
+                    width: double.infinity,
+                    height: 100,
+                    decoration: BoxDecoration(
+                        color: const Color(0xFFF9FAFB),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: _border),
                     ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                        child: ElevatedButton(
-                            onPressed: _handlePrimaryButtonAction,
-                            style: ElevatedButton.styleFrom(
-                                padding: const EdgeInsets.symmetric(vertical: 16),
-                                backgroundColor: _tealPrimary,
-                                foregroundColor: Colors.white,
-                                elevation: 0,
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                            const Icon(Icons.receipt_long_outlined, size: 28, color: _textMuted),
+                            const SizedBox(height: 6),
+                            Text(
+                                _isReadOnly ? 'Tidak ada nota' : 'Ketuk untuk unggah nota',
+                                style: const TextStyle(fontSize: 13, color: _textMuted),
                             ),
-                            child: Text(
-                                primaryLabel,
-                                style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
+                        ],
+                    ),
+                ),
+            );
+        }
+        return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+                ClipRRect(
+                    borderRadius: BorderRadius.circular(10),
+                    child: AspectRatio(
+                        aspectRatio: 3 / 2,
+                        child: _pickedBytes != null
+                            ? Image.memory(_pickedBytes!, fit: BoxFit.cover)
+                            : Image.network(
+                                _notaUrl,
+                                fit: BoxFit.cover,
+                                loadingBuilder: (_, c, p) => p == null ? c : const Center(child: CircularProgressIndicator()),
+                                errorBuilder: (_, __, ___) => const Center(child: Icon(Icons.broken_image_outlined, size: 32, color: Color(0xFF94A3B8))),
                             ),
+                    ),
+                ),
+                if (!_isReadOnly) ...[
+                    const SizedBox(height: 8),
+                    OutlinedButton.icon(
+                        onPressed: _showImageSource,
+                        icon: const Icon(Icons.refresh, size: 16),
+                        label: const Text('Ganti foto', style: TextStyle(fontSize: 13)),
+                        style: OutlinedButton.styleFrom(
+                            foregroundColor: _textBody,
+                            side: const BorderSide(color: _border),
+                            padding: const EdgeInsets.symmetric(vertical: 10),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                         ),
                     ),
                 ],
+            ],
+        );
+    }
+
+    Widget _footer() {
+        final label = _isReadOnly ? 'Edit Data' : 'Simpan';
+        return Container(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+            decoration: const BoxDecoration(
+                color: Colors.white,
+                border: Border(top: BorderSide(color: _border)),
+            ),
+            child: SizedBox(
+                width: double.infinity,
+                child: ElevatedButton(
+                    onPressed: _isSaving ? null : _handlePrimaryButtonAction,
+                    style: ElevatedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                        backgroundColor: _teal,
+                        foregroundColor: Colors.white,
+                        elevation: 0,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                    ),
+                    child: _isSaving
+                        ? const SizedBox(height: 18, width: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                        : Text(label, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                ),
             ),
         );
     }
 }
 
-class _CurrencyFormatFormatter extends TextInputFormatter {
+class _ThousandsFormatter extends TextInputFormatter {
     @override
     TextEditingValue formatEditUpdate(TextEditingValue oldValue, TextEditingValue newValue) {
-        if (newValue.text.isEmpty) {
-            return newValue.copyWith(text: '');
-        }
-        String cleanText = newValue.text.replaceAll(RegExp(r'[^0-9]'), '');
-        if (cleanText.isEmpty) {
-            return const TextEditingValue(text: '');
-        }
-        String formatted = cleanText.replaceAllMapped(
-            RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'),
-            (Match m) => '${m[1]}.'
-        );
-        int selectionIndexFromTheRight = newValue.text.length - newValue.selection.end;
-        int newCursorPosition = formatted.length - selectionIndexFromTheRight;
-        if (newCursorPosition < 0) newCursorPosition = 0;
-
-        return TextEditingValue(
-            text: formatted,
-            selection: TextSelection.collapsed(offset: newCursorPosition),
-        );
+        if (newValue.text.isEmpty) return newValue.copyWith(text: '');
+        final clean = newValue.text.replaceAll(RegExp(r'[^0-9]'), '');
+        if (clean.isEmpty) return const TextEditingValue(text: '');
+        final formatted = clean.replaceAllMapped(RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'), (m) => '${m[1]}.');
+        final offset = newValue.text.length - newValue.selection.end;
+        int pos = formatted.length - offset;
+        if (pos < 0) pos = 0;
+        return TextEditingValue(text: formatted, selection: TextSelection.collapsed(offset: pos));
     }
 }
