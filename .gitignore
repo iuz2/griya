@@ -46,3 +46,6 @@ app.*.map.json
 # Manual backup files (bukan .bak.* p3-patch)
 *.pre_routine
 *.pre_redesign
+
+# Backup otomatis p3-patch
+*.bak.*

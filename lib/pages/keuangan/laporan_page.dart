@@ -1,4 +1,12 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_database/firebase_database.dart';
+import '../../models/payment.dart';
+import '../../models/expense.dart';
+import '../../services/payment_service.dart';
+import '../../services/expense_service.dart';
+import '../../utils/formatters.dart';
 
 class LaporanPage extends StatefulWidget {
     const LaporanPage({Key? key}) : super(key: key);
@@ -8,7 +16,18 @@ class LaporanPage extends StatefulWidget {
 }
 
 class _LaporanPageState extends State<LaporanPage> {
-    String _selectedPeriod = 'Juni 2026';
+    String _selectedPeriod = 'Bulan Ini';
+    final String _uid = FirebaseAuth.instance.currentUser?.uid ?? '';
+    final DateTime _now = DateTime.now();
+
+    late final PaymentService _paymentService;
+    late final ExpenseService _expenseService;
+
+    StreamSubscription<List<Payment>>? _paymentSub;
+    StreamSubscription<List<Expense>>? _expenseSub;
+
+    List<Payment> _payments = [];
+    List<Expense> _expenses = [];
 
     // Kunci Konstanta Warna V4 Modern Teal
     final Color _tealPrimary = const Color(0xFF0F766E);
@@ -16,10 +35,146 @@ class _LaporanPageState extends State<LaporanPage> {
     final Color _textSlateMuted = const Color(0xFF64748B);
     final Color _borderSlateLight = const Color(0xFFCFD8DC);
 
-    // Mock Data Laporan Ringkas
-    final String _pemasukan = 'Rp 14.500.000';
-    final String _pengeluaran = 'Rp 3.200.000';
-    final String _labaBersih = 'Rp 11.300.000';
+    @override
+    void initState() {
+        super.initState();
+        if (_uid.isEmpty) return;
+        _paymentService = PaymentService(uid: _uid);
+        _expenseService = ExpenseService(uid: _uid);
+        _paymentSub = _paymentService.payments.listen((list) {
+            if (mounted) setState(() => _payments = list);
+        });
+        _expenseSub = _expenseService.expenses.listen((list) {
+            if (mounted) setState(() => _expenses = list);
+        });
+        _paymentService.initialize();
+        _expenseService.initialize();
+        _roomsSub = FirebaseDatabase.instance
+            .ref('users_data/$_uid/rooms')
+            .onValue
+            .listen((event) {
+                final val = event.snapshot.value;
+                if (mounted && val is Map) setState(() => _rooms = val);
+            });
+        }
+
+        @override
+        void dispose() {
+            _paymentSub?.cancel();
+            _expenseSub?.cancel();
+            _roomsSub?.cancel();
+            if (_uid.isNotEmpty) {
+                _paymentService.dispose();
+                _expenseService.dispose();
+            }
+            super.dispose();
+        }
+
+    int _totalPemasukan() {
+        int total = 0;
+        for (final p in _payments) {
+            if (p.isArchived) continue;
+            if (!p.isInPeriod(period: _selectedPeriod, reference: _now)) continue;
+            if (!p.isFromPublic && p.isVerified) total += p.amount;
+        }
+        return total;
+    }
+
+    int _totalPengeluaran() {
+        int total = 0;
+        for (final e in _expenses) {
+            if (e.isHidden) continue;
+            if (!e.isInPeriod(_selectedPeriod, _now)) continue;
+            total += e.amount;
+        }
+        return total;
+    }
+
+    String get _pemasukan => formatRupiah(_totalPemasukan());
+    String get _pengeluaran => formatRupiah(_totalPengeluaran());
+    Map<dynamic, dynamic> _rooms = {};
+    StreamSubscription<DatabaseEvent>? _roomsSub;
+
+    String get _labaBersih => formatRupiah(_totalPemasukan() - _totalPengeluaran());
+
+    int get _totalRooms => _rooms.length;
+
+    int get _occupiedRooms => _rooms.values.where((r) {
+        if (r is! Map) return false;
+        if (r['is_occupied'] == true) return true;
+        return r['availability_status']?.toString() == 'occupied';
+    }).length;
+
+    int get _okupansiPersen {
+        if (_totalRooms == 0) return 0;
+        return ((_occupiedRooms / _totalRooms) * 100).round();
+    }
+
+    String _formatRingkas(int v) {
+        if (v <= 0) return '0';
+        if (v >= 1000000) {
+            final jt = v / 1000000;
+            return '${jt.toStringAsFixed(jt >= 10 ? 0 : 1)} Jt';
+        }
+        if (v >= 1000) return '${(v / 1000).round()} Rb';
+        return v.toString();
+    }
+
+    List<String> get _insightList {
+        final list = <String>[];
+        final masuk = _totalPemasukan();
+        final keluar = _totalPengeluaran();
+
+        if (masuk == 0 && keluar == 0) {
+            list.add('Belum ada transaksi tercatat pada periode ini.');
+        }
+
+        // Tren pemasukan bulan ini vs bulan lalu
+        final tren = _trenPemasukan;
+        if (tren.length >= 2) {
+            final now = tren[tren.length - 1];
+            final prev = tren[tren.length - 2];
+            if (now > 0 && prev > 0) {
+                final selisih = ((now - prev) / prev * 100).round();
+                if (selisih > 0) {
+                    list.add('Pemasukan bulan ini naik $selisih% dibanding bulan lalu.');
+                } else if (selisih < 0) {
+                    list.add('Pemasukan bulan ini turun ${selisih.abs()}% dibanding bulan lalu.');
+                } else {
+                    list.add('Pemasukan bulan ini stabil, sama dengan bulan lalu.');
+                }
+            } else if (now > 0) {
+                list.add('Pemasukan bulan ini mulai tercatat kembali.');
+            }
+        }
+
+        // Kategori pengeluaran terbesar
+        final perKategori = <String, int>{};
+        for (final e in _expenses) {
+            if (e.isHidden) continue;
+            if (!e.isInPeriod(_selectedPeriod, _now)) continue;
+            perKategori[e.displayCategory] = (perKategori[e.displayCategory] ?? 0) + e.amount;
+        }
+        if (perKategori.isNotEmpty) {
+            final top = perKategori.entries.reduce((a, b) => a.value >= b.value ? a : b);
+            list.add('Pengeluaran terbesar: ${top.key} (${formatRupiah(top.value)}).');
+        }
+
+        // Rasio pengeluaran
+        if (masuk > 0) {
+            final rasio = (keluar / masuk * 100).round();
+            list.add('Biaya operasional menyerap $rasio% dari pemasukan.');
+        }
+
+        // Okupansi
+        if (_totalRooms == 0) {
+            list.add('Data kamar belum tersedia.');
+        } else {
+            list.add('Okupansi hunian saat ini $_okupansiPersen% ($_occupiedRooms dari $_totalRooms kamar terisi).');
+        }
+
+        return list;
+    }
 
     @override
     Widget build(BuildContext context) {
@@ -119,7 +274,7 @@ class _LaporanPageState extends State<LaporanPage> {
                             onChanged: (String? val) {
                                 if (val != null) setState(() => _selectedPeriod = val);
                             },
-                            items: <String>['Juni 2026', 'Mei 2026', 'April 2026'].map((String value) {
+                            items: <String>['Bulan Ini', 'Bulan Lalu', 'Tahun Ini'].map((String value) {
                                 return DropdownMenuItem<String>(value: value, child: Text(value));
                             }).toList(),
                         ),
@@ -151,7 +306,7 @@ class _LaporanPageState extends State<LaporanPage> {
                         ),
                         const SizedBox(height: 6),
                         Text(
-                            "28 Unit Terisi  •  2 Unit Kosong (93%)", 
+                            "$_occupiedRooms Unit Terisi  •  ${_totalRooms - _occupiedRooms} Unit Kosong ($_okupansiPersen%)", 
                             style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500, color: _textSlateMuted),
                         ),
                     ],
@@ -170,6 +325,56 @@ class _LaporanPageState extends State<LaporanPage> {
         );
     }
 
+    List<DateTime> get _lastSixMonths {
+        final list = <DateTime>[];
+        for (int i = 5; i >= 0; i--) {
+            list.add(DateTime(_now.year, _now.month - i));
+        }
+        return list;
+    }
+
+    List<int> get _trenPemasukan {
+        final list = <int>[];
+        for (final m in _lastSixMonths) {
+            int total = 0;
+            for (final p in _payments) {
+                if (p.isArchived) continue;
+                if (!p.isFromPublic && !p.isVerified) continue;
+                final ts = p.isFromPublic ? p.timestamp : p.verifiedAt;
+                if (ts <= 0) continue;
+                final dt = DateTime.fromMillisecondsSinceEpoch(ts);
+                if (dt.year == m.year && dt.month == m.month) total += p.amount;
+            }
+            list.add(total);
+        }
+        return list;
+    }
+
+    List<int> get _trenPengeluaran {
+        final list = <int>[];
+        for (final m in _lastSixMonths) {
+            int total = 0;
+            for (final e in _expenses) {
+                if (e.isHidden || e.timestamp <= 0) continue;
+                final dt = DateTime.fromMillisecondsSinceEpoch(e.timestamp);
+                if (dt.year == m.year && dt.month == m.month) total += e.amount;
+            }
+            list.add(total);
+        }
+        return list;
+    }
+
+    int get _maxTren {
+        int maxVal = 0;
+        for (final v in _trenPemasukan) {
+            if (v > maxVal) maxVal = v;
+        }
+        for (final v in _trenPengeluaran) {
+            if (v > maxVal) maxVal = v;
+        }
+        return maxVal;
+    }
+
     Widget _buildChartTrenContent() {
         return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -185,18 +390,27 @@ class _LaporanPageState extends State<LaporanPage> {
                                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                    Text('15 Jt', style: TextStyle(fontSize: 11, color: _textSlateMuted, fontWeight: FontWeight.w400)),
-                                    Text('10 Jt', style: TextStyle(fontSize: 11, color: _textSlateMuted, fontWeight: FontWeight.w400)),
-                                    Text('5 Jt', style: TextStyle(fontSize: 11, color: _textSlateMuted, fontWeight: FontWeight.w400)),
-                                    Text('0', style: TextStyle(fontSize: 11, color: _textSlateMuted, fontWeight: FontWeight.w400)),
-                                ],
+                                    _maxTren,
+                                    (_maxTren * 2) ~/ 3,
+                                    _maxTren ~/ 3,
+                                    0,
+                                ].map((v) {
+                                    return Text(_formatRingkas(v), style: TextStyle(fontSize: 11, color: _textSlateMuted, fontWeight: FontWeight.w400));
+                                }).toList(),
                             ),
                         ),
                         Expanded(
                             child: SizedBox(
                                 height: 100,
                                 child: CustomPaint(
-                                    painter: _LineChartPainter(blueLine: _tealPrimary, redLine: _textSlatePrimary, gridColor: const Color(0xFFF1F5F9)),
+                                    painter: _LineChartPainter(
+                                        blueLine: _tealPrimary,
+                                        redLine: _textSlatePrimary,
+                                        gridColor: const Color(0xFFF1F5F9),
+                                        valuesPemasukan: _trenPemasukan,
+                                        valuesPengeluaran: _trenPengeluaran,
+                                        maxValue: _maxTren,
+                                    ),
                                 ),
                             ),
                         ),
@@ -207,8 +421,8 @@ class _LaporanPageState extends State<LaporanPage> {
                     padding: const EdgeInsets.only(left: 36.0),
                     child: Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun'].map((month) {
-                            return Text(month, style: TextStyle(fontSize: 12, color: _textSlateMuted, fontWeight: FontWeight.w400));
+                        children: _lastSixMonths.map((d) {
+                            return Text(namaBulan(d.month).substring(0, 3), style: TextStyle(fontSize: 12, color: _textSlateMuted, fontWeight: FontWeight.w400));
                         }).toList(),
                     ),
                 ),
@@ -254,11 +468,11 @@ class _LaporanPageState extends State<LaporanPage> {
             children: [
                 Text('Analisis Keuangan Otomatis', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w400, color: _textSlatePrimary)),
                 const SizedBox(height: 16),
-                _buildInsightRowItem("•", "Pemasukan unit sewa bergerak stabil naik sebesar 12%"),
-                const Divider(height: 20, color: Color(0xFFF1F5F9)),
-                _buildInsightRowItem("•", "Biaya pengeluaran operasional listrik terdeteksi wajar"),
-                const Divider(height: 20, color: Color(0xFFF1F5F9)),
-                _buildInsightRowItem("•", "Okupansi hunian konsisten aman di kisaran angka 93%"),
+                for (int i = 0; i < _insightList.length; i++) ...[
+                    _buildInsightRowItem("•", _insightList[i]),
+                    if (i < _insightList.length - 1)
+                        const Divider(height: 20, color: Color(0xFFF1F5F9)),
+                ],
             ],
         );
     }
@@ -288,7 +502,7 @@ class _LaporanPageState extends State<LaporanPage> {
                 ListTile(
                     onTap: () {
                         ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(content: const Text('📊 Berkas Laporan_Kas.xlsx berhasil diunduh.'), backgroundColor: _tealPrimary),
+                            SnackBar(content: const Text('Fitur ekspor dokumen sedang disiapkan.'), backgroundColor: _tealPrimary),
                         );
                     },
                     dense: true,
@@ -307,7 +521,27 @@ class _LineChartPainter extends CustomPainter {
     final Color blueLine;
     final Color redLine;
     final Color gridColor;
-    _LineChartPainter({required this.blueLine, required this.redLine, required this.gridColor});
+    final List<int> valuesPemasukan;
+    final List<int> valuesPengeluaran;
+    final int maxValue;
+    _LineChartPainter({
+        required this.blueLine,
+        required this.redLine,
+        required this.gridColor,
+        this.valuesPemasukan = const [],
+        this.valuesPengeluaran = const [],
+        this.maxValue = 0,
+    });
+
+    List<Offset> _pointsFor(List<int> values, Size size) {
+        if (values.isEmpty) return const [];
+        final safeMax = maxValue <= 0 ? 1 : maxValue;
+        final stepX = values.length <= 1 ? size.width : size.width / (values.length - 1);
+        return List<Offset>.generate(values.length, (i) {
+            final ratio = (values[i] / safeMax).clamp(0.0, 1.0).toDouble();
+            return Offset(i * stepX, size.height - (ratio * size.height));
+        });
+    }
 
     @override
     void paint(Canvas canvas, Size size) {
@@ -333,23 +567,9 @@ class _LineChartPainter extends CustomPainter {
             ..style = PaintingStyle.stroke
             ..strokeCap = StrokeCap.round;
 
-        final List<Offset> bluePoints = [
-            Offset(0, size.height * 0.65),
-            Offset(size.width * 0.2, size.height * 0.58),
-            Offset(size.width * 0.4, size.height * 0.45),
-            Offset(size.width * 0.6, size.height * 0.40),
-            Offset(size.width * 0.8, size.height * 0.25),
-            Offset(size.width, size.height * 0.15),
-        ];
+        final List<Offset> bluePoints = _pointsFor(valuesPemasukan, size);
 
-        final List<Offset> redPoints = [
-            Offset(0, size.height * 0.85),
-            Offset(size.width * 0.2, size.height * 0.80),
-            Offset(size.width * 0.4, size.height * 0.88),
-            Offset(size.width * 0.6, size.height * 0.75),
-            Offset(size.width * 0.8, size.height * 0.78),
-            Offset(size.width, size.height * 0.70),
-        ];
+        final List<Offset> redPoints = _pointsFor(valuesPengeluaran, size);
 
         // REVISI MUTLAK: Pemisahan inisialisasi yang legal (bebas error void)
         final pathBlue = Path();
@@ -372,5 +592,16 @@ class _LineChartPainter extends CustomPainter {
     }
 
     @override
-    bool shouldRepaint(covariant _LineChartPainter oldDelegate) => false;
+    bool shouldRepaint(covariant _LineChartPainter oldDelegate) {
+        if (oldDelegate.maxValue != maxValue) return true;
+        if (oldDelegate.valuesPemasukan.length != valuesPemasukan.length) return true;
+        if (oldDelegate.valuesPengeluaran.length != valuesPengeluaran.length) return true;
+        for (int i = 0; i < valuesPemasukan.length; i++) {
+            if (oldDelegate.valuesPemasukan[i] != valuesPemasukan[i]) return true;
+        }
+        for (int i = 0; i < valuesPengeluaran.length; i++) {
+            if (oldDelegate.valuesPengeluaran[i] != valuesPengeluaran[i]) return true;
+        }
+        return false;
+    }
 }
