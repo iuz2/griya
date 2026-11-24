@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_database/firebase_database.dart';
+import 'pengaturan_akun_page.dart';
 
 class LainnyaPage extends StatefulWidget {
     const LainnyaPage({Key? key}) : super(key: key);
@@ -538,7 +539,14 @@ Widget _buildSyncStatusRow() {
             child: Column(
                 children: [
                     _buildAccordionItem('Manajemen Akun', Icons.person_outline_rounded, [
-                        _buildSubMenuItem('Profil Pemilik', () {}),
+                        _buildSubMenuItem('Profil Pemilik', () {
+                            Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                    builder: (_) => const PengaturanAkunPage(),
+                                ),
+                            );
+                        }),
                         _buildSubMenuItem('Keamanan & Password', _showKeamananBottomSheet),
                     ]),
                     _buildAccordionDivider(),
