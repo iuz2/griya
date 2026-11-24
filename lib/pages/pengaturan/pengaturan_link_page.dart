@@ -1,5 +1,6 @@
 import 'dart:math';
-import 'dart:io';
+import 'package:http/http.dart' as http;
+import '../../utils/png_saver.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -67,7 +68,7 @@ class _PengaturanLinkPageState extends State<PengaturanLinkPage> {
 
             final DataSnapshot snapGate = await rootRef.child('users_data/$_currentUid/payment_gateway_config/is_active').get();
             if (snapGate.exists && snapGate.value != null) {
-                _isGatewayActive = snapGate.value as bool;
+                _isGatewayActive = snapGate.value == true;
             }
 
             if (mounted) {
@@ -91,6 +92,7 @@ class _PengaturanLinkPageState extends State<PengaturanLinkPage> {
                 await rootRef.child('public_data/$_publicCode/payment_gateway_config/is_active').set(value);
             }
             
+            if (!mounted) return;
             setState(() {
                 _isGatewayActive = value;
                 _isLoading = false;
@@ -103,11 +105,11 @@ class _PengaturanLinkPageState extends State<PengaturanLinkPage> {
                 ).then((_) => _jalankanInisialisasiLengkap()); 
             }
         } catch (e) {
-            setState(() => _isLoading = false);
+            if (mounted) setState(() => _isLoading = false);
         }
-    }
+        }
 
-    void _salinTautanKeClipboard() {
+        void _salinTautanKeClipboard() {
         if (_generatedLink.isEmpty) return;
         Clipboard.setData(ClipboardData(text: _generatedLink));
         _showSnackBar("📋 Tautan web berhasil disalin ke papan klip!", _tealPrimary);
@@ -124,24 +126,23 @@ class _PengaturanLinkPageState extends State<PengaturanLinkPage> {
         _showSnackBar("⏳ Mengunduh QR Code...", _textSlateMuted);
 
         try {
-            final HttpClient client = HttpClient();
-            final HttpClientRequest request = await client.getUrl(Uri.parse(_qrApiUrl));
-            final HttpClientResponse response = await request.close();
+            final http.Response response = await http.get(Uri.parse(_qrApiUrl));
+            if (response.statusCode != 200) {
+                throw Exception('HTTP ${response.statusCode}');
+            }
             
-            final List<int> bytes = [];
-            await for (var chunk in response) { bytes.addAll(chunk); }
-
+            final Uint8List bytes = response.bodyBytes;
             final String fileName = "QR_Griya_$_publicCode.png";
-            final File file = File("/storage/emulated/0/Download/$fileName");
-            await file.writeAsBytes(bytes);
+            await savePng(bytes, fileName);
 
-            _showSnackBar("✅ Berhasil! Tersimpan di folder Download: $fileName", _tealPrimary);
+            _showSnackBar("✅ Berhasil! QR Code siap disimpan/dibagikan: $fileName", _tealPrimary);
         } catch (e) {
             _showSnackBar("❌ Gagal mendownload gambar QR.", Colors.red);
         }
     }
 
     void _showSnackBar(String msg, Color color) {
+        if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(content: Text(msg), backgroundColor: color, duration: const Duration(seconds: 2)),
         );

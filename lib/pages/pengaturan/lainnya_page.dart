@@ -265,45 +265,50 @@ Future<void> _handleSync() async {
         );
     }
 
-    void _showLaporBugDialog() {
+    void _showLaporBugDialog() async {
         final TextEditingController bugController = TextEditingController();
-        showDialog(
-            context: context,
-            builder: (context) => AlertDialog(
-                backgroundColor: Colors.white,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-                title: Text('Laporkan Bug / Kendala', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w400, color: _textSlatePrimary)),
-                content: TextField(
-                    controller: bugController,
-                    maxLines: 4,
-                    style: TextStyle(fontSize: 15, color: _textSlatePrimary, fontWeight: FontWeight.w400),
-                    decoration: InputDecoration(
-                        hintText: 'Jelaskan kendala atau error yang Anda temukan...',
-                        hintStyle: TextStyle(fontSize: 14, color: _textSlateMuted.withOpacity(0.6)),
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: _borderSlateLight, width: 1.2)),
-                        focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: _tealPrimary, width: 1.5)),
-                        contentPadding: const EdgeInsets.all(14),
+        try {
+            await showDialog(
+                context: context,
+                builder: (dialogContext) => AlertDialog(
+                    backgroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+                    title: Text('Laporkan Bug / Kendala', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w400, color: _textSlatePrimary)),
+                    content: TextField(
+                        controller: bugController,
+                        maxLines: 4,
+                        style: TextStyle(fontSize: 15, color: _textSlatePrimary, fontWeight: FontWeight.w400),
+                        decoration: InputDecoration(
+                            hintText: 'Jelaskan kendala atau error yang Anda temukan...',
+                            hintStyle: TextStyle(fontSize: 14, color: _textSlateMuted.withOpacity(0.6)),
+                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: _borderSlateLight, width: 1.2)),
+                            focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: _tealPrimary, width: 1.5)),
+                            contentPadding: const EdgeInsets.all(14),
+                        ),
                     ),
-                ),
-                actions: [
-                    TextButton(
-                        onPressed: () => Navigator.pop(context),
-                        child: Text('Batal', style: TextStyle(color: _textSlateMuted, fontWeight: FontWeight.bold, fontSize: 14)),
-                    ),
-                    ElevatedButton(
-                        onPressed: () {
-                            Navigator.pop(context);
-                            ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(content: const Text('🚀 Laporan bug dikirim.'), backgroundColor: _tealPrimary),
-                            );
-                        },
+                    actions: [
+                        TextButton(
+                            onPressed: () => Navigator.pop(dialogContext),
+                            child: Text('Batal', style: TextStyle(color: _textSlateMuted, fontWeight: FontWeight.bold, fontSize: 14)),
+                        ),
+                        ElevatedButton(
+                            onPressed: () {
+                                final messenger = ScaffoldMessenger.of(dialogContext);
+                                Navigator.pop(dialogContext);
+                                messenger.showSnackBar(
+                                    SnackBar(content: const Text('🚀 Laporan bug dikirim.'), backgroundColor: _tealPrimary),
+                                );
+                            },
                         style: ElevatedButton.styleFrom(backgroundColor: _tealPrimary, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)), elevation: 0),
                         child: const Text('Kirim', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14)),
-                    ),
-                ],
-            ),
-        );
-    }
+                        ),
+                        ],
+                        ),
+                        );
+                        } finally {
+                        bugController.dispose();
+                        }
+                        }
 
     void _showKeamananBottomSheet() {
         showModalBottomSheet(
@@ -610,19 +615,19 @@ Widget _buildSyncStatusRow() {
     void _showLogoutConfirmation() {
         showDialog(
             context: context,
-            builder: (context) => AlertDialog(
+            builder: (dialogContext) => AlertDialog(
                 backgroundColor: Colors.white,
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
                 title: Text('Logout Akun?', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w400, color: _textSlatePrimary)),
                 content: Text('Anda akan keluar dari sistem manajemen kos Griya dan harus memasukkan email kembali.', style: TextStyle(fontSize: 14, color: _textSlateMuted, fontWeight: FontWeight.w400)),
                 actions: [
                     TextButton(
-                        onPressed: () => Navigator.pop(context),
+                        onPressed: () => Navigator.pop(dialogContext),
                         child: Text('Batal', style: TextStyle(color: _textSlateMuted, fontWeight: FontWeight.bold, fontSize: 14)),
                     ),
                     ElevatedButton(
                         onPressed: () async {
-                            Navigator.pop(context);
+                            Navigator.pop(dialogContext);
                             try {
                                 await FirebaseAuth.instance.signOut();
                                 if (mounted) {
@@ -635,6 +640,7 @@ Widget _buildSyncStatusRow() {
                                     Navigator.of(context).popUntil((route) => route.isFirst);
                                 }
                             } catch (e) {
+                                if (!mounted) return;
                                 ScaffoldMessenger.of(context).showSnackBar(
                                     const SnackBar(
                                         content: Text('Gagal melakukan logout.'),
