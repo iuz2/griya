@@ -63,8 +63,9 @@ class _BerandaPageState extends State<BerandaPage> {
             'occupiedRooms': 0,
             'recent': <Map<String, String>>[],
         };
-        if (!snapshot.hasData || snapshot.data!.snapshot.value == null) return result;
-        final userData = snapshot.data!.snapshot.value as Map<dynamic, dynamic>;
+        final dynamic rawValue = snapshot.data?.snapshot.value;
+        if (rawValue is! Map) return result;
+        final userData = Map<dynamic, dynamic>.from(rawValue);
 
         if (userData['profile'] is Map) {
             final p = userData['profile'] as Map<dynamic, dynamic>;
