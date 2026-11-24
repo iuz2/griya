@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_database/firebase_database.dart';
+import 'pengaturan_akun_page.dart';
 
 class LainnyaPage extends StatefulWidget {
     const LainnyaPage({Key? key}) : super(key: key);
@@ -385,17 +386,51 @@ Future<void> _handleSync() async {
                     child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                            _buildCardWrapper(
-                                child: Column(
-                                    children: [
-                                        _buildPropertyHeaderInfo(),
-                                        const Padding(
-                                            padding: EdgeInsets.symmetric(vertical: 16.0),
-                                            child: Divider(height: 1, color: Color(0xFFF1F5F9)),
+                            StreamBuilder<DatabaseEvent>(
+                                stream: FirebaseDatabase.instance
+                                    .ref()
+                                    .child('users_data/${FirebaseAuth.instance.currentUser?.uid ?? ''}')
+                                    .onValue,
+                                builder: (context, snapshot) {
+                                    String propertyName = '';
+                                    int totalRooms = 0;
+                                    int occupiedRooms = 0;
+
+                                    if (snapshot.hasData && snapshot.data!.snapshot.value != null) {
+                                        try {
+                                            final Map<dynamic, dynamic> userData =
+                                                snapshot.data!.snapshot.value as Map<dynamic, dynamic>;
+                                            if (userData['profile'] is Map) {
+                                                propertyName = ((userData['profile'] as Map)['property_name']?.toString() ?? '');
+                                            }
+                                            if (userData['rooms'] is Map) {
+                                                (userData['rooms'] as Map).forEach((_, v) {
+                                                    totalRooms++;
+                                                    if (v is Map && v['availability_status'] == 'occupied') {
+                                                        occupiedRooms++;
+                                                    }
+                                                });
+                                            }
+                                        } catch (_) {}
+                                    }
+
+                                    return _buildCardWrapper(
+                                        child: Column(
+                                            children: [
+                                                _buildPropertyHeaderInfo(
+                                                    propertyName: propertyName,
+                                                    totalRooms: totalRooms,
+                                                    occupiedRooms: occupiedRooms,
+                                                ),
+                                                const Padding(
+                                                    padding: EdgeInsets.symmetric(vertical: 16.0),
+                                                    child: Divider(height: 1, color: Color(0xFFF1F5F9)),
+                                                ),
+                                                _buildSyncStatusRow(),
+                                            ],
                                         ),
-                                        _buildSyncStatusRow(),
-                                    ],
-                                ),
+                                    );
+                                },
                             ),
                             const SizedBox(height: 16),
                             

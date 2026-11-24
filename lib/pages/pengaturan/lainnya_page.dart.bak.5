@@ -11,6 +11,7 @@ class LainnyaPage extends StatefulWidget {
 
 class _LainnyaPageState extends State<LainnyaPage> {
     bool _isSyncing = false;
+    DateTime? _lastSyncAt;
     String _selectedTheme = 'Ikuti Sistem';
     bool _notiTagihan = true;
     bool _notiPembayaran = true;
@@ -21,22 +22,23 @@ class _LainnyaPageState extends State<LainnyaPage> {
     final Color _textSlatePrimary = const Color(0xFF0F172A);
     final Color _textSlateMuted = const Color(0xFF64748B);
     final Color _borderSlateLight = const Color(0xFFCFD8DC);
-
-    Future<void> _handleSync() async {
-        setState(() => _isSyncing = true);
-        await Future.delayed(const Duration(seconds: 2));
-        setState(() => _isSyncing = false);
-
-        if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                    content: Text('✅ Sinkronisasi pembukuan kos berhasil!'),
-                    backgroundColor: Color(0xFF0F766E),
-                    duration: Duration(seconds: 2),
-                ),
-            );
-        }
-    }
+Future<void> _handleSync() async {
+    setState(() => _isSyncing = true);
+    await Future.delayed(const Duration(seconds: 2));
+    if (!mounted) return;
+    setState(() {
+        _isSyncing = false;
+        _lastSyncAt = DateTime.now();
+    });
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+            content: Text('Sinkronisasi data kos berhasil.'),
+            backgroundColor: Color(0xFF0F766E),
+            duration: Duration(seconds: 2),
+        ),
+    );
+}
 
     void _showTemaBottomSheet() {
         showModalBottomSheet(

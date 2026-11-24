@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_database/firebase_database.dart';
 
 class PengaturanAkunPage extends StatefulWidget {
-    const PengaturanAccountsPage({Key? key}) : super(key: key);
+    const PengaturanAkunPage({Key? key}) : super(key: key);
 
     // Memperbaiki typo prapasang nama kelas agar konsisten saat dipanggil
     @override
@@ -10,15 +12,106 @@ class PengaturanAkunPage extends StatefulWidget {
 
 class _PengaturanAkunPageState extends State<PengaturanAkunPage> {
     final TextEditingController _etNamaKos = TextEditingController();
-    
-    // Mock Data Email (Nanti otomatis ditarik dari FirebaseAuth.instance.currentUser?.email)
-    final String _userEmail = "twilight.software@gmail.com";
+    final String _uid = FirebaseAuth.instance.currentUser?.uid ?? '';
+    final String _userEmail = FirebaseAuth.instance.currentUser?.email ?? '-';
+    bool _isSaving = false;
 
     @override
     void initState() {
         super.initState();
-        // Set data awal dummy untuk nama kos
-        _etNamaKos.text = "Griya Berkah Utama";
+        _loadProfile();
+    }
+
+    Future<void> _loadProfile() async {
+        if (_uid.isEmpty) return;
+        try {
+            final snap = await FirebaseDatabase.instance
+                .ref('users_data/$_uid/profile/property_name')
+                .get();
+            if (snap.exists && snap.value != null && mounted) {
+                setState(() {
+                    _etNamaKos.text = snap.value.toString();
+                });
+            }
+        } catch (_) {}
+    }
+
+    void _snack(String msg, Color color) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(msg), backgroundColor: color),
+        );
+    }
+
+    Future<void> _simpanNamaKos() async {
+        final nama = _etNamaKos.text.trim();
+        if (nama.isEmpty) {
+            _snack('Nama kos tidak boleh kosong.', const Color(0xFFEF4444));
+            return;
+        }
+        if (_uid.isEmpty) {
+            _snack('Sesi tidak valid. Silakan login ulang.', const Color(0xFFEF4444));
+            return;
+        }
+        setState(() => _isSaving = true);
+        try {
+            await FirebaseDatabase.instance
+                .ref('users_data/$_uid/profile/property_name')
+                .set(nama);
+            _snack('Nama kos berhasil disimpan.', const Color(0xFF059669));
+        } catch (e) {
+            _snack('Gagal menyimpan: $e', const Color(0xFFEF4444));
+        }
+        if (mounted) setState(() => _isSaving = false);
+    }
+
+    Future<void> _resetPassword() async {
+        if (_userEmail == '-' || _userEmail.isEmpty) {
+            _snack('Email akun tidak ditemukan.', const Color(0xFFEF4444));
+            return;
+        }
+        try {
+            await FirebaseAuth.instance.sendPasswordResetEmail(email: _userEmail);
+            _snack('Link reset dikirim ke $_userEmail', const Color(0xFF3B82F6));
+        } catch (e) {
+            _snack('Gagal mengirim reset: $e', const Color(0xFFEF4444));
+        }
+    }
+
+    void _konfirmasiLogout() {
+        showDialog(
+            context: context,
+            builder: (ctx) => AlertDialog(
+                backgroundColor: Colors.white,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+                title: const Text('Logout Akun?',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: Color(0xFF0F172A))),
+                content: const Text('Anda akan keluar dari sistem manajemen kos Griya.',
+                    style: TextStyle(fontSize: 14, color: Color(0xFF64748B))),
+                actions: [
+                    TextButton(
+                        onPressed: () => Navigator.pop(ctx),
+                        child: const Text('Batal',
+                            style: TextStyle(color: Color(0xFF64748B), fontWeight: FontWeight.bold)),
+                    ),
+                    ElevatedButton(
+                        onPressed: () async {
+                            Navigator.pop(ctx);
+                            await FirebaseAuth.instance.signOut();
+                            if (mounted) {
+                                Navigator.of(context).popUntil((route) => route.isFirst);
+                            }
+                        },
+                        style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFFEF4444),
+                            foregroundColor: Colors.white,
+                            elevation: 0,
+                        ),
+                        child: const Text('Keluar'),
+                    ),
+                ],
+            ),
+        );
     }
 
     @override
@@ -137,9 +230,7 @@ class _PengaturanAkunPageState extends State<PengaturanAkunPage> {
                     
                     // Tombol Simpan Perubahan Utama
                     ElevatedButton(
-                        onPressed: () {
-                            // Logika Firebase Firestore update data nama instansi kos
-                        },
+                        onPressed: _isSaving ? null : _simpanNamaKos,
                         style: ElevatedButton.styleFrom(
                             backgroundColor: const Color(0xFF059669), // Emerald
                             foregroundColor: Colors.white,
@@ -170,9 +261,7 @@ class _PengaturanAkunPageState extends State<PengaturanAkunPage> {
                 children: [
                     // Tombol Reset Password (Outline Soft Blue)
                     OutlinedButton(
-                        onPressed: () {
-                            // Logika kirim email reset password FirebaseAuth
-                        },
+                        onPressed: _resetPassword,
                         style: OutlinedButton.styleFrom(
                             foregroundColor: const Color(0xFF3B82F6),
                             minimumSize: const Size.fromHeight(52),
