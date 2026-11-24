@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -68,9 +69,11 @@ class _TagihanPageState extends State<TagihanPage> {
                 .get();
             if (snap.exists && snap.value != null) {
                 if (mounted) setState(() => _dbAutoSavedLink = snap.value.toString());
-            }
-        } catch (_) {}
-    }
+                }
+                } catch (e) {
+                debugPrint('[tagihan] ambil link auto-saved gagal: $e');
+                }
+                }
 
     Future<void> _eksekusiKirimNotifikasiWhatsApp(Map<String, dynamic> data, {bool isTeguran = false}) async {
         final String nomorTujuan = (data['telepon'] ?? '').toString();

@@ -416,10 +416,12 @@ Future<void> _handleSync() async {
                                                     }
                                                 });
                                             }
-                                        } catch (_) {}
-                                    }
+                                        } catch (e) {
+                                            debugPrint('[lainnya] parse ringkasan properti gagal: $e');
+                                        }
+                                        }
 
-                                    return _buildCardWrapper(
+                                        return _buildCardWrapper(
                                         child: Column(
                                             children: [
                                                 _buildPropertyHeaderInfo(

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:firebase_database/firebase_database.dart';
 import '../models/invoice.dart';
 import '../utils/period.dart';
@@ -49,7 +50,9 @@ Future<void> markAsSent(String invoiceId) async {
         await _root
             .child('users_data/$uid/invoices/$invoiceId')
             .update({'status_kirim': 'Sudah dikirim'});
-    } catch (_) {}
+            } catch (e) {
+            debugPrint('[invoice_service] markAsSent gagal: $e');
+            }
 }
 
 /// Nomor WhatsApp penyewa untuk kamar tertentu. Return '-' kalau kosong.
@@ -238,12 +241,14 @@ String phoneForRoom(String roomId) {
         _isGenerating = true;
         try {
             await _root.update(batch);
-        } catch (_) {}
+        } catch (e) {
+            debugPrint('[invoice_service] generate batch gagal: $e');
+        }
         _isGenerating = false;
-    }
+        }
 
-    // ============================================================
-    // RECONCILE
+        // ============================================================
+        // RECONCILE
     // ============================================================
 
     Future<void> _reconcile() async {
@@ -283,7 +288,9 @@ for (final inv in _current) {
         _isGenerating = true;
         try {
             await _root.update(batch);
-        } catch (_) {}
+        } catch (e) {
+            debugPrint('[invoice_service] reconcile batch gagal: $e');
+        }
         _isGenerating = false;
-    }
-}
+        }
+        }

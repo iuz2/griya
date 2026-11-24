@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -237,9 +238,11 @@ void _hitungNominal() {
                     _etBulan.text = '1';
                 });
                 _hitungNominal();
-            }
-        } catch (_) {}
-    }
+                }
+                } catch (e) {
+                debugPrint('[catat_pembayaran] parse tanggal gagal: $e');
+                }
+                }
 
     Future<void> _selectPeriode() async {
         final picked = await showDatePicker(

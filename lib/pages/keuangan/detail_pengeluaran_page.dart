@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -109,8 +110,10 @@ class _DetailPengeluaranPageState extends State<DetailPengeluaranPage> {
                 list.sort((a, b) => (a['room_name'] as String).compareTo(b['room_name'] as String));
             }
             if (mounted) setState(() => _rooms = list);
-        } catch (_) {}
-    }
+            } catch (e) {
+            debugPrint('[detail_pengeluaran] ambil daftar kamar gagal: $e');
+            }
+            }
 
     String _formatThousands(int v) {
         return v.toString().replaceAllMapped(RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'), (m) => '${m[1]}.');

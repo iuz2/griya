@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_database/firebase_database.dart';
@@ -31,10 +32,12 @@ class _PengaturanAkunPageState extends State<PengaturanAkunPage> {
             if (snap.exists && snap.value != null && mounted) {
                 setState(() {
                     _etNamaKos.text = snap.value.toString();
-                });
-            }
-        } catch (_) {}
-    }
+                    });
+                    }
+                    } catch (e) {
+                    debugPrint('[pengaturan_akun] ambil nama kos gagal: $e');
+                    }
+                    }
 
     void _snack(String msg, Color color) {
         if (!mounted) return;

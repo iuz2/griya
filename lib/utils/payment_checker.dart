@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:firebase_database/firebase_database.dart';
 import 'period.dart';
 
@@ -47,7 +48,9 @@ Future<void> recalcLastPaidPeriod({
         await FirebaseDatabase.instance
             .ref('users_data/$uid/rooms/$roomId/last_paid_period')
             .set(newLabel);
-    } catch (_) {}
+            } catch (e) {
+            debugPrint('[payment_checker] simpan last_paid_period gagal: $e');
+            }
 }
 /// Ambil `public_code` properti dari profile owner.
 Future<String> fetchPublicCode(String uid) async {

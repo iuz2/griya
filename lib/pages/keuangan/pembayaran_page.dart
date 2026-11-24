@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_database/firebase_database.dart';
@@ -259,8 +260,10 @@ try {
         .get();
     if (snap.exists && snap.value != null) {
         propertyName = snap.value.toString();
-    }
-} catch (_) {}
+        }
+        } catch (e) {
+        debugPrint('[pembayaran] ambil property_name gagal: $e');
+        }
 
 String waNumber = '';
 final String tenantId = (data['tenant_id'] ?? '').toString();
@@ -272,9 +275,11 @@ if (tenantId.isNotEmpty) {
             .get();
         if (snap.exists && snap.value != null) {
             waNumber = snap.value.toString();
-        }
-    } catch (_) {}
-}
+            }
+            } catch (e) {
+            debugPrint('[pembayaran] ambil wa_number gagal: $e');
+            }
+            }
 
     final String payload = '$paymentId|$amount|$period|$ts|$_cachedPropertyId';
     final String hash = sha256.convert(utf8.encode(payload)).toString();

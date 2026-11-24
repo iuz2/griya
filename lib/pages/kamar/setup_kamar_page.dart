@@ -154,7 +154,9 @@ try {
             return;
         }
     }
-} catch (_) {}
+} catch (e) {
+    debugPrint('[setup_kamar] cek duplikat satuan gagal: $e');
+}
 
 final confirmed = await showConfirmDialog(
     context,
@@ -226,7 +228,9 @@ try {
             return;
         }
     }
-} catch (_) {}
+} catch (e) {
+    debugPrint('[setup_kamar] cek duplikat massal gagal: $e');
+}
 
 final confirmed = await showConfirmDialog(
     context,
