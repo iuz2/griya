@@ -214,8 +214,8 @@ void _hitungNominal() {
         try {
             final snap = await FirebaseDatabase.instance
                 .ref('users_data/$_uid/payments').get();
-            if (!snap.exists || snap.value == null) return;
-            final payments = snap.value as Map<dynamic, dynamic>;
+            if (!snap.exists || snap.value is! Map) return;
+            final payments = Map<dynamic, dynamic>.from(snap.value as Map);
             int lastTs = 0;
             String lastPeriod = '';
             payments.forEach((_, val) {
@@ -675,7 +675,10 @@ void _hitungNominal() {
             builder: (context, snapshot) {
                 final list = <Map<String, dynamic>>[];
                 if (snapshot.hasData && snapshot.data!.snapshot.value != null) {
-                    final raw = snapshot.data!.snapshot.value as Map<dynamic, dynamic>;
+                    final dynamic rawVal = snapshot.data!.snapshot.value;
+                    final Map<dynamic, dynamic> raw = rawVal is Map
+                        ? Map<dynamic, dynamic>.from(rawVal)
+                        : <dynamic, dynamic>{};
                     raw.forEach((_, val) {
                         if (val is! Map) return;
                         if (val['room_id']?.toString() != _selectedRoomId) return;

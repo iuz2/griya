@@ -51,8 +51,8 @@ class _PengaturanGatewayPageState extends State<PengaturanGatewayPage> {
             if (snapProfile.exists) _publicCode = snapProfile.value.toString();
 
             final DataSnapshot snapConfig = await rootRef.child('users_data/$_currentUid/payment_gateway_config').get();
-            if (snapConfig.exists && snapConfig.value != null) {
-                final Map<dynamic, dynamic> config = snapConfig.value as Map<dynamic, dynamic>;
+            if (snapConfig.exists && snapConfig.value is Map) {
+                final Map<dynamic, dynamic> config = Map<dynamic, dynamic>.from(snapConfig.value as Map);
                 _etMerchantId.text = config['merchant_id']?.toString() ?? '';
                 _etClientKey.text = config['client_key']?.toString() ?? '';
                 _etServerKey.text = config['server_key']?.toString() ?? '';
