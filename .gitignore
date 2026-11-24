@@ -49,3 +49,4 @@ app.*.map.json
 
 # Backup otomatis p3-patch
 *.bak.*
+*.pre_*
