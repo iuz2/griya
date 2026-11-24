@@ -78,6 +78,7 @@ class _LoginPageState extends State<LoginPage> with SingleTickerProviderStateMix
     }
 
     void _showSnackBar(String message, Color bgColor) {
+        if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
                 content: Text(message, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w400)),
