@@ -287,7 +287,9 @@ class _DaftarPengeluaranPageState extends State<DaftarPengeluaranPage> {
     List<Map<String, dynamic>> _parseExpenses(AsyncSnapshot<DatabaseEvent> snap) {
         final list = <Map<String, dynamic>>[];
         if (!snap.hasData || snap.data!.snapshot.value == null) return list;
-        final raw = snap.data!.snapshot.value as Map<dynamic, dynamic>;
+        final dynamic rawVal = snap.data!.snapshot.value;
+        if (rawVal is! Map) return list;
+        final Map<dynamic, dynamic> raw = Map<dynamic, dynamic>.from(rawVal);
         raw.forEach((key, val) {
             if (val is! Map) return;
             if (val['is_hidden'] == true) return;

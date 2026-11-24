@@ -83,7 +83,10 @@ class _PembayaranPageState extends State<PembayaranPage> {
                 if (event.snapshot.exists && event.snapshot.value != null) {
                     if (mounted) {
                         setState(() {
-                            _publicIncomingPayments = event.snapshot.value as Map<dynamic, dynamic>;
+                            final dynamic rawVal = event.snapshot.value;
+                            _publicIncomingPayments = rawVal is Map
+                                ? Map<dynamic, dynamic>.from(rawVal)
+                                : <dynamic, dynamic>{};
                         });
                     }
                 } else {

@@ -638,7 +638,9 @@ class _DetailPenyewaPageState extends State<DetailPenyewaPage> {
     void _rebuildRoomList(AsyncSnapshot<DatabaseEvent> snap) {
         final list = <Map<String, dynamic>>[];
         if (snap.hasData && snap.data!.snapshot.value != null) {
-            final raw = snap.data!.snapshot.value as Map<dynamic, dynamic>;
+            final dynamic rawVal = snap.data!.snapshot.value;
+            if (rawVal is! Map) return;
+            final Map<dynamic, dynamic> raw = Map<dynamic, dynamic>.from(rawVal);
             raw.forEach((key, val) {
                 if (val is! Map) return;
                 if (val['availability_status'] == 'empty') {
