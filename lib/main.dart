@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'app.dart';
 
 void main() async {
@@ -16,8 +17,13 @@ void main() async {
                 storageBucket: "docu-merge-c7e70.firebasestorage.app",
             ),
         );
+    try {
+        await FirebaseAuth.instance.setLanguageCode('id');
     } catch (e) {
-        debugPrint('Firebase initializeApp gagal: $e');
+        debugPrint('setLanguageCode gagal: $e');
+    }
+    } catch (e) {
+    debugPrint('Firebase initializeApp gagal: $e');
     }
 
     runApp(const GriyaApp());

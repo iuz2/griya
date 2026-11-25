@@ -108,6 +108,93 @@ class _LoginPageState extends State<LoginPage> {
     );
   }
 
+  Future<void> _handleLupaSandi() async {
+    final emailCtrl = TextEditingController(text: _emailController.text.trim());
+    bool sedangKirim = false;
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          title: const Text(
+            'Lupa kata sandi',
+            style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: _textPrimary),
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Masukkan email akun Anda. Kami akan mengirim tautan untuk membuat kata sandi baru.',
+                style: TextStyle(fontSize: 14, height: 1.5, color: _textMuted),
+              ),
+              const SizedBox(height: 16),
+              TextField(
+                controller: emailCtrl,
+                keyboardType: TextInputType.emailAddress,
+                autofocus: true,
+                style: const TextStyle(fontSize: 15, color: _textPrimary),
+                decoration: _fieldDecoration(
+                  label: 'Email',
+                  icon: Icons.mail_outline_rounded,
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: sedangKirim ? null : () => Navigator.of(ctx).pop(),
+              child: const Text('Batal'),
+            ),
+            TextButton(
+              onPressed: sedangKirim
+                  ? null
+                  : () async {
+                      final email = emailCtrl.text.trim();
+                      final valid = RegExp(r'^[\w\-\.]+@([\w\-]+\.)+[\w\-]{2,4}$').hasMatch(email);
+                      if (!valid) {
+                        ScaffoldMessenger.of(ctx).showSnackBar(
+                          const SnackBar(content: Text('Masukkan email yang valid.')),
+                        );
+                        return;
+                      }
+                      setDialogState(() => sedangKirim = true);
+                      try {
+                        await FirebaseAuth.instance.sendPasswordResetEmail(email: email);
+                        if (!ctx.mounted) return;
+                        Navigator.of(ctx).pop();
+                        if (!mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text('Tautan reset sudah dikirim ke ' + email + '.'),
+                            backgroundColor: _accent,
+                            behavior: SnackBarBehavior.floating,
+                          ),
+                        );
+                      } catch (_) {
+                        if (!ctx.mounted) return;
+                        setDialogState(() => sedangKirim = false);
+                        ScaffoldMessenger.of(ctx).showSnackBar(
+                          const SnackBar(content: Text('Gagal mengirim. Pastikan email sudah terdaftar.')),
+                        );
+                      }
+                    },
+              child: sedangKirim
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2, color: _accent),
+                    )
+                  : const Text('Kirim'),
+            ),
+          ],
+        ),
+      ),
+    );
+    emailCtrl.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -200,7 +287,27 @@ class _LoginPageState extends State<LoginPage> {
                         return null;
                       },
                     ),
-                    const SizedBox(height: 28),
+                    const SizedBox(height: 12),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton(
+                        onPressed: _isLoading ? null : _handleLupaSandi,
+                        style: TextButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+                          minimumSize: Size.zero,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        child: const Text(
+                          'Lupa kata sandi?',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: _accent,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
                     SizedBox(
                       height: 50,
                       child: ElevatedButton(
