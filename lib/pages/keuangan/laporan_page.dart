@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_database/firebase_database.dart';
+import 'package:excel/excel.dart' as xls;
 import 'package:share_plus/share_plus.dart';
 import '../../models/payment.dart';
 import '../../models/expense.dart';
@@ -496,14 +497,6 @@ class _LaporanPageState extends State<LaporanPage> {
         );
     }
 
-    String _csvEscape(String value) {
-        final v = value
-            .replaceAll('\n', ' ')
-            .replaceAll('\r', ' ')
-            .replaceAll('"', '""');
-        if (v.contains(';')) return '"$v"';
-        return v;
-    }
 
     String _csvDate(int ts) {
         if (ts <= 0) return '-';
@@ -513,75 +506,213 @@ class _LaporanPageState extends State<LaporanPage> {
         return '$d-$m-${dt.year}';
     }
 
-    Future<void> _exportLaporanCsv() async {
-        try {
-            final buffer = StringBuffer();
-            final stamp = DateTime.now();
-            buffer.writeln('Laporan Keuangan Kos;$_selectedPeriod');
-            buffer.writeln('Dibuat;${_csvDate(stamp.millisecondsSinceEpoch)}');
-            buffer.writeln();
+    Future<void> _exportLaporanExcel() async {
+      try {
+        final stamp = DateTime.now();
+        final paid = _payments
+            .where((p) =>
+                !p.isArchived &&
+                p.isInPeriod(period: _selectedPeriod, reference: _now) &&
+                !p.isFromPublic &&
+                p.isVerified)
+            .toList()
+          ..sort((a, b) => a.effectiveTs.compareTo(b.effectiveTs));
+        final spent = _expenses
+            .where((e) => !e.isHidden && e.isInPeriod(_selectedPeriod, _now))
+            .toList();
 
-            buffer.writeln('PEMASUKAN');
-            buffer.writeln('Tanggal;Kamar;Penyewa;Periode;Metode;Nominal;Status');
-            final paid = _payments
-                .where((p) =>
-                    !p.isArchived &&
-                    p.isInPeriod(period: _selectedPeriod, reference: _now) &&
-                    !p.isFromPublic &&
-                    p.isVerified)
-                .toList()
-              ..sort((a, b) => a.effectiveTs.compareTo(b.effectiveTs));
-            var totalMasuk = 0;
-            for (final p in paid) {
-                totalMasuk += p.amount;
-                buffer.writeln([
-                    _csvDate(p.effectiveTs),
-                    _csvEscape(p.roomName),
-                    _csvEscape(p.tenantName),
-                    _csvEscape(p.period),
-                    _csvEscape(p.method),
-                    p.amount.toString(),
-                    'Lunas',
-                ].join(';'));
-            }
-            buffer.writeln('TOTAL PEMASUKAN;;;;;$totalMasuk;');
-            buffer.writeln();
-
-            buffer.writeln('PENGELUARAN');
-            buffer.writeln('Tanggal;Keterangan;Nominal');
-            final spent = _expenses
-                .where((e) => !e.isHidden && e.isInPeriod(_selectedPeriod, _now))
-                .toList();
-            var totalKeluar = 0;
-            for (final e in spent) {
-                totalKeluar += e.amount;
-                buffer.writeln([
-                    _csvEscape(e.dateLabel),
-                    _csvEscape(e.title),
-                    e.amount.toString(),
-                ].join(';'));
-            }
-            buffer.writeln('TOTAL PENGELUARAN;;$totalKeluar');
-            buffer.writeln();
-            buffer.writeln('SALDO;;;;;${totalMasuk - totalKeluar};');
-
-            final bytes = Uint8List.fromList(utf8.encode(buffer.toString()));
-            final nama = 'laporan-kos-${stamp.year}'
-                '${stamp.month.toString().padLeft(2, '0')}'
-                '${stamp.day.toString().padLeft(2, '0')}.csv';
-            await SharePlus.instance.share(ShareParams(
-                files: [XFile.fromData(bytes, name: nama, mimeType: 'text/csv')],
-                subject: 'Laporan Keuangan Kos - $_selectedPeriod',
-                text: 'Laporan keuangan periode $_selectedPeriod',
-            ));
-        } catch (e) {
-            debugPrint('[laporan] ekspor csv gagal: $e');
-            if (!mounted) return;
-            ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: const Text('Gagal membuat berkas ekspor.'), backgroundColor: _tealPrimary),
-            );
+        final excel = xls.Excel.createExcel();
+        final sheet = excel['Laporan'];
+        if (excel.sheets.containsKey('Sheet1')) {
+          excel.delete('Sheet1');
         }
+
+        final teal = xls.ExcelColor.fromHexString('#0F766E');
+        final white = xls.ExcelColor.fromHexString('#FFFFFF');
+        final dark = xls.ExcelColor.fromHexString('#0F172A');
+        final softTeal = xls.ExcelColor.fromHexString('#CCFBF1');
+        final softGreen = xls.ExcelColor.fromHexString('#DCFCE7');
+        final lineColor = xls.ExcelColor.fromHexString('#94A3B8');
+        final line = xls.Border(
+          borderStyle: xls.BorderStyle.Thin,
+          borderColorHex: lineColor,
+        );
+
+        xls.CellStyle st({
+          bool bold = false,
+          xls.ExcelColor? bg,
+          xls.ExcelColor? fg,
+          xls.HorizontalAlign align = xls.HorizontalAlign.Left,
+          bool boxed = false,
+          xls.NumFormat? num,
+        }) {
+          return xls.CellStyle(
+            bold: bold,
+            backgroundColorHex: bg ?? xls.ExcelColor.none,
+            fontColorHex: fg ?? dark,
+            horizontalAlign: align,
+            verticalAlign: xls.VerticalAlign.Center,
+            numberFormat: num ?? xls.NumFormat.standard_0,
+            leftBorder: boxed ? line : null,
+            rightBorder: boxed ? line : null,
+            topBorder: boxed ? line : null,
+            bottomBorder: boxed ? line : null,
+          );
+        }
+
+        void put(int col, int row, xls.CellValue val, xls.CellStyle style) {
+          final cell = sheet.cell(
+            xls.CellIndex.indexByColumnRow(columnIndex: col, rowIndex: row),
+          );
+          cell.value = val;
+          cell.cellStyle = style;
+        }
+
+        void merge(int row, int from, int to) {
+          sheet.merge(
+            xls.CellIndex.indexByColumnRow(columnIndex: from, rowIndex: row),
+            xls.CellIndex.indexByColumnRow(columnIndex: to, rowIndex: row),
+          );
+        }
+
+        sheet.setColumnWidth(0, 14.0);
+        sheet.setColumnWidth(1, 22.0);
+        sheet.setColumnWidth(2, 20.0);
+        sheet.setColumnWidth(3, 16.0);
+        sheet.setColumnWidth(4, 16.0);
+        sheet.setColumnWidth(5, 16.0);
+        sheet.setColumnWidth(6, 12.0);
+
+        var row = 0;
+        put(0, row, xls.TextCellValue('LAPORAN KEUANGAN KOS'),
+            st(bold: true, bg: teal, fg: white, align: xls.HorizontalAlign.Center));
+        merge(row, 0, 6);
+        row++;
+        put(0, row, xls.TextCellValue('Periode: $_selectedPeriod'),
+            st(align: xls.HorizontalAlign.Center));
+        merge(row, 0, 6);
+        row++;
+        put(0, row, xls.TextCellValue('Dibuat: ${_csvDate(stamp.millisecondsSinceEpoch)}'),
+            st(align: xls.HorizontalAlign.Center));
+        merge(row, 0, 6);
+        row += 2;
+
+        put(0, row, xls.TextCellValue('PEMASUKAN'), st(bold: true, bg: softTeal));
+        merge(row, 0, 6);
+        row++;
+        const masukHeader = ['Tanggal', 'Kamar', 'Penyewa', 'Periode', 'Metode', 'Nominal', 'Status'];
+        for (var i = 0; i < masukHeader.length; i++) {
+          put(i, row, xls.TextCellValue(masukHeader[i]),
+              st(bold: true, bg: teal, fg: white, boxed: true,
+                  align: i == 5 ? xls.HorizontalAlign.Right : xls.HorizontalAlign.Center));
+        }
+        row++;
+        var totalMasuk = 0;
+        for (final p in paid) {
+          totalMasuk += p.amount;
+          put(0, row, xls.TextCellValue(_csvDate(p.effectiveTs)),
+              st(boxed: true, align: xls.HorizontalAlign.Center));
+          put(1, row, xls.TextCellValue(p.roomName), st(boxed: true));
+          put(2, row, xls.TextCellValue(p.tenantName), st(boxed: true));
+          put(3, row, xls.TextCellValue(p.period),
+              st(boxed: true, align: xls.HorizontalAlign.Center));
+          put(4, row, xls.TextCellValue(p.method),
+              st(boxed: true, align: xls.HorizontalAlign.Center));
+          put(5, row, xls.IntCellValue(p.amount),
+              st(boxed: true, align: xls.HorizontalAlign.Right, num: xls.NumFormat.standard_3));
+          put(6, row, xls.TextCellValue('Lunas'),
+              st(boxed: true, align: xls.HorizontalAlign.Center));
+          row++;
+        }
+        put(0, row, xls.TextCellValue('TOTAL PEMASUKAN'),
+            st(bold: true, bg: softGreen, boxed: true, align: xls.HorizontalAlign.Right));
+        for (var i = 1; i <= 4; i++) {
+          put(i, row, xls.TextCellValue(''), st(bg: softGreen, boxed: true));
+        }
+        put(5, row, xls.IntCellValue(totalMasuk),
+            st(bold: true, bg: softGreen, boxed: true,
+                align: xls.HorizontalAlign.Right, num: xls.NumFormat.standard_3));
+        put(6, row, xls.TextCellValue(''), st(bg: softGreen, boxed: true));
+        merge(row, 0, 4);
+        row += 2;
+
+        put(0, row, xls.TextCellValue('PENGELUARAN'), st(bold: true, bg: softTeal));
+        merge(row, 0, 6);
+        row++;
+        put(0, row, xls.TextCellValue('Tanggal'),
+            st(bold: true, bg: teal, fg: white, boxed: true, align: xls.HorizontalAlign.Center));
+        put(1, row, xls.TextCellValue('Keterangan'),
+            st(bold: true, bg: teal, fg: white, boxed: true));
+        for (var i = 2; i <= 4; i++) {
+          put(i, row, xls.TextCellValue(''), st(bg: teal, boxed: true));
+        }
+        put(5, row, xls.TextCellValue('Nominal'),
+            st(bold: true, bg: teal, fg: white, boxed: true, align: xls.HorizontalAlign.Right));
+        put(6, row, xls.TextCellValue(''), st(bg: teal, boxed: true));
+        merge(row, 1, 4);
+        row++;
+        var totalKeluar = 0;
+        for (final e in spent) {
+          totalKeluar += e.amount;
+          put(0, row, xls.TextCellValue(e.dateLabel),
+              st(boxed: true, align: xls.HorizontalAlign.Center));
+          put(1, row, xls.TextCellValue(e.title), st(boxed: true));
+          for (var i = 2; i <= 4; i++) {
+            put(i, row, xls.TextCellValue(''), st(boxed: true));
+          }
+          put(5, row, xls.IntCellValue(e.amount),
+              st(boxed: true, align: xls.HorizontalAlign.Right, num: xls.NumFormat.standard_3));
+          put(6, row, xls.TextCellValue(''), st(boxed: true));
+          merge(row, 1, 4);
+          row++;
+        }
+        put(0, row, xls.TextCellValue('TOTAL PENGELUARAN'),
+            st(bold: true, bg: softGreen, boxed: true, align: xls.HorizontalAlign.Right));
+        for (var i = 1; i <= 4; i++) {
+          put(i, row, xls.TextCellValue(''), st(bg: softGreen, boxed: true));
+        }
+        put(5, row, xls.IntCellValue(totalKeluar),
+            st(bold: true, bg: softGreen, boxed: true,
+                align: xls.HorizontalAlign.Right, num: xls.NumFormat.standard_3));
+        put(6, row, xls.TextCellValue(''), st(bg: softGreen, boxed: true));
+        merge(row, 0, 4);
+        row += 2;
+
+        put(0, row, xls.TextCellValue('SALDO AKHIR'),
+            st(bold: true, bg: teal, fg: white, boxed: true, align: xls.HorizontalAlign.Right));
+        for (var i = 1; i <= 4; i++) {
+          put(i, row, xls.TextCellValue(''), st(bg: teal, boxed: true));
+        }
+        put(5, row, xls.IntCellValue(totalMasuk - totalKeluar),
+            st(bold: true, bg: teal, fg: white, boxed: true,
+                align: xls.HorizontalAlign.Right, num: xls.NumFormat.standard_3));
+        put(6, row, xls.TextCellValue(''), st(bg: teal, boxed: true));
+        merge(row, 0, 4);
+
+        final data = excel.encode();
+        if (data == null) throw StateError('encode kosong');
+        final bytes = Uint8List.fromList(data);
+        final nama = 'laporan-kos-${stamp.year}'
+            '${stamp.month.toString().padLeft(2, '0')}'
+            '${stamp.day.toString().padLeft(2, '0')}.xlsx';
+        await SharePlus.instance.share(ShareParams(
+          files: [
+            XFile.fromData(bytes,
+                name: nama,
+                mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'),
+          ],
+          subject: 'Laporan Keuangan Kos - $_selectedPeriod',
+          text: 'Laporan keuangan periode $_selectedPeriod',
+        ));
+      } catch (e) {
+        debugPrint('[laporan] ekspor excel gagal: $e');
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: const Text('Gagal membuat berkas ekspor.'), backgroundColor: _tealPrimary),
+        );
+      }
     }
+
 
     Widget _buildExportDocumentMenuHub() {
         return Column(
@@ -590,7 +721,7 @@ class _LaporanPageState extends State<LaporanPage> {
                 Text('Dokumen Keluar', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w400, color: _textSlatePrimary)),
                 const SizedBox(height: 12),
                 ListTile(
-                    onTap: _exportLaporanCsv,
+                    onTap: _exportLaporanExcel,
                     dense: true,
                     contentPadding: EdgeInsets.zero,
                     leading: Icon(Icons.description_outlined, color: _tealPrimary, size: 20),
