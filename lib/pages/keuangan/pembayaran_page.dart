@@ -344,7 +344,7 @@ if (tenantId.isNotEmpty) {
                                                         if (mounted) _showSnackBar("Gagal membuat gambar kwitansi.", _statusDitolak);
                                                         return;
                                                     }
-                                                    if (mounted) Navigator.pop(ctx);
+                                                    if (ctx.mounted) Navigator.pop(ctx);
                                                     try {
                                                         final shortId = paymentId.length >= 8 ? paymentId.substring(0, 8) : paymentId;
                                                         await savePng(bytes, 'kwitansi_$shortId.png');
@@ -369,7 +369,7 @@ if (tenantId.isNotEmpty) {
                                                             if (mounted) _showSnackBar("Gagal membuat gambar kwitansi.", _statusDitolak);
                                                             return;
                                                         }
-                                                        if (mounted) Navigator.pop(ctx);
+                                                        if (ctx.mounted) Navigator.pop(ctx);
                                                         try {
                                                             final shortId = paymentId.length >= 8 ? paymentId.substring(0, 8) : paymentId;
                                                             final text = 'Kwitansi pembayaran sewa periode $period. Terima kasih.';

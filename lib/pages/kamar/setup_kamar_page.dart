@@ -158,6 +158,7 @@ try {
     debugPrint('[setup_kamar] cek duplikat satuan gagal: $e');
 }
 
+if (!mounted) return;
 final confirmed = await showConfirmDialog(
     context,
     title: 'Simpan Kamar Baru?',
@@ -232,6 +233,7 @@ try {
     debugPrint('[setup_kamar] cek duplikat massal gagal: $e');
 }
 
+if (!mounted) return;
 final confirmed = await showConfirmDialog(
     context,
     title: 'Generate ${_generatedMassalList.length} Unit Kamar?',
