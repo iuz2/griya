@@ -9,7 +9,7 @@ import '../../services/expense_service.dart';
 import '../../utils/formatters.dart';
 
 class LaporanPage extends StatefulWidget {
-    const LaporanPage({Key? key}) : super(key: key);
+    const LaporanPage({super.key});
 
     @override
     State<LaporanPage> createState() => _LaporanPageState();

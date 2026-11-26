@@ -8,7 +8,7 @@ import 'package:firebase_database/firebase_database.dart';
 import 'pengaturan_gateway_page.dart'; 
 
 class PengaturanLinkPage extends StatefulWidget {
-    const PengaturanLinkPage({Key? key}) : super(key: key);
+    const PengaturanLinkPage({super.key});
 
     @override
     State<PengaturanLinkPage> createState() => _PengaturanLinkPageState();

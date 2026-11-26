@@ -9,7 +9,7 @@ import 'pages/pengaturan/lainnya_page.dart';
 import 'pages/auth/login_page.dart';
 
 class GriyaApp extends StatelessWidget {
-    const GriyaApp({Key? key}) : super(key: key);
+    const GriyaApp({super.key});
 
     @override
     Widget build(BuildContext context) {
@@ -50,7 +50,7 @@ class GriyaApp extends StatelessWidget {
 }
 
 class MainScreen extends StatefulWidget {
-    const MainScreen({Key? key}) : super(key: key);
+    const MainScreen({super.key});
 
     @override
     State<MainScreen> createState() => _MainScreenState();

@@ -8,10 +8,10 @@ class PengaturanPenyewaPage extends StatefulWidget {
 
     // Konstruktor fleksibel: Bisa dibuka mandiri atau dilempar dari Detail Kamar
     const PengaturanPenyewaPage({
-        Key? key, 
+        super.key, 
         this.targetRoomId, 
         this.targetRoomName,
-    }) : super(key: key);
+    });
 
     @override
     State<PengaturanPenyewaPage> createState() => _PengaturanPenyewaPageState();

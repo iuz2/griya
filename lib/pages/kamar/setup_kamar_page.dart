@@ -5,7 +5,7 @@ import 'package:firebase_database/firebase_database.dart';
 import '../../widgets/confirm_dialog.dart';
 
 class SetupKamarPage extends StatefulWidget {
-    const SetupKamarPage({Key? key}) : super(key: key);
+    const SetupKamarPage({super.key});
 
     @override
     State<SetupKamarPage> createState() => _SetupKamarPageState();

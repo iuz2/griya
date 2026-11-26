@@ -18,7 +18,7 @@ class KwitansiDigital extends StatelessWidget {
     final String qrData;
 
     const KwitansiDigital({
-        Key? key,
+        super.key,
         required this.propertyName,
         required this.propertyCode,
         required this.paymentId,
@@ -30,7 +30,7 @@ class KwitansiDigital extends StatelessWidget {
         required this.status,
         required this.verifiedAtMs,
         required this.qrData,
-    }) : super(key: key);
+    });
 
     @override
     Widget build(BuildContext context) {

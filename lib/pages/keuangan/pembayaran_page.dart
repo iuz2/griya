@@ -11,7 +11,7 @@ import '../../utils/png_saver.dart';
 import '../../utils/payment_checker.dart';
 
 class PembayaranPage extends StatefulWidget {
-    const PembayaranPage({Key? key}) : super(key: key);
+    const PembayaranPage({super.key});
 
     @override
     State<PembayaranPage> createState() => _PembayaranPageState();

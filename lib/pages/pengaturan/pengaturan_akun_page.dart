@@ -4,7 +4,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_database/firebase_database.dart';
 
 class PengaturanAkunPage extends StatefulWidget {
-    const PengaturanAkunPage({Key? key}) : super(key: key);
+    const PengaturanAkunPage({super.key});
 
     // Memperbaiki typo prapasang nama kelas agar konsisten saat dipanggil
     @override
