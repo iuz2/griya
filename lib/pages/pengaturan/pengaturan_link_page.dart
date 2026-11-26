@@ -190,7 +190,7 @@ class _PengaturanLinkPageState extends State<PengaturanLinkPage> {
                                         ),
                                         Switch.adaptive(
                                             value: _isGatewayActive,
-                                            activeColor: _tealPrimary,
+                                            activeThumbColor: _tealPrimary,
                                             onChanged: _toggleGatewayActivation,
                                         ),
                                     ],
