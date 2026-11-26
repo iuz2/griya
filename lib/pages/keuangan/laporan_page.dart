@@ -1,7 +1,10 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_database/firebase_database.dart';
+import 'package:share_plus/share_plus.dart';
 import '../../models/payment.dart';
 import '../../models/expense.dart';
 import '../../services/payment_service.dart';
@@ -493,6 +496,93 @@ class _LaporanPageState extends State<LaporanPage> {
         );
     }
 
+    String _csvEscape(String value) {
+        final v = value
+            .replaceAll('\n', ' ')
+            .replaceAll('\r', ' ')
+            .replaceAll('"', '""');
+        if (v.contains(';')) return '"$v"';
+        return v;
+    }
+
+    String _csvDate(int ts) {
+        if (ts <= 0) return '-';
+        final dt = DateTime.fromMillisecondsSinceEpoch(ts);
+        final d = dt.day.toString().padLeft(2, '0');
+        final m = dt.month.toString().padLeft(2, '0');
+        return '$d-$m-${dt.year}';
+    }
+
+    Future<void> _exportLaporanCsv() async {
+        try {
+            final buffer = StringBuffer();
+            final stamp = DateTime.now();
+            buffer.writeln('Laporan Keuangan Kos;$_selectedPeriod');
+            buffer.writeln('Dibuat;${_csvDate(stamp.millisecondsSinceEpoch)}');
+            buffer.writeln();
+
+            buffer.writeln('PEMASUKAN');
+            buffer.writeln('Tanggal;Kamar;Penyewa;Periode;Metode;Nominal;Status');
+            final paid = _payments
+                .where((p) =>
+                    !p.isArchived &&
+                    p.isInPeriod(period: _selectedPeriod, reference: _now) &&
+                    !p.isFromPublic &&
+                    p.isVerified)
+                .toList()
+              ..sort((a, b) => a.effectiveTs.compareTo(b.effectiveTs));
+            var totalMasuk = 0;
+            for (final p in paid) {
+                totalMasuk += p.amount;
+                buffer.writeln([
+                    _csvDate(p.effectiveTs),
+                    _csvEscape(p.roomName),
+                    _csvEscape(p.tenantName),
+                    _csvEscape(p.period),
+                    _csvEscape(p.method),
+                    p.amount.toString(),
+                    'Lunas',
+                ].join(';'));
+            }
+            buffer.writeln('TOTAL PEMASUKAN;;;;;$totalMasuk;');
+            buffer.writeln();
+
+            buffer.writeln('PENGELUARAN');
+            buffer.writeln('Tanggal;Keterangan;Nominal');
+            final spent = _expenses
+                .where((e) => !e.isHidden && e.isInPeriod(_selectedPeriod, _now))
+                .toList();
+            var totalKeluar = 0;
+            for (final e in spent) {
+                totalKeluar += e.amount;
+                buffer.writeln([
+                    _csvEscape(e.dateLabel),
+                    _csvEscape(e.title),
+                    e.amount.toString(),
+                ].join(';'));
+            }
+            buffer.writeln('TOTAL PENGELUARAN;;$totalKeluar');
+            buffer.writeln();
+            buffer.writeln('SALDO;;;;;${totalMasuk - totalKeluar};');
+
+            final bytes = Uint8List.fromList(utf8.encode(buffer.toString()));
+            final nama = 'laporan-kos-${stamp.year}'
+                '${stamp.month.toString().padLeft(2, '0')}'
+                '${stamp.day.toString().padLeft(2, '0')}.csv';
+            await SharePlus.instance.share(ShareParams(
+                files: [XFile.fromData(bytes, name: nama, mimeType: 'text/csv')],
+                subject: 'Laporan Keuangan Kos - $_selectedPeriod',
+                text: 'Laporan keuangan periode $_selectedPeriod',
+            ));
+        } catch (e) {
+            debugPrint('[laporan] ekspor csv gagal: $e');
+            if (!mounted) return;
+            ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(content: const Text('Gagal membuat berkas ekspor.'), backgroundColor: _tealPrimary),
+            );
+        }
+    }
+
     Widget _buildExportDocumentMenuHub() {
         return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -500,11 +590,7 @@ class _LaporanPageState extends State<LaporanPage> {
                 Text('Dokumen Keluar', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w400, color: _textSlatePrimary)),
                 const SizedBox(height: 12),
                 ListTile(
-                    onTap: () {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(content: const Text('Fitur ekspor dokumen sedang disiapkan.'), backgroundColor: _tealPrimary),
-                        );
-                    },
+                    onTap: _exportLaporanCsv,
                     dense: true,
                     contentPadding: EdgeInsets.zero,
                     leading: Icon(Icons.description_outlined, color: _tealPrimary, size: 20),
