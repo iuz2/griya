@@ -566,7 +566,7 @@ massalUpdatePayload['$massalId'] = {
                     cursorColor: _tealPrimary,
                     decoration: InputDecoration(
                         hintText: hint,
-                        hintStyle: TextStyle(color: _textSlateMuted.withOpacity(0.5), fontSize: 15),
+                        hintStyle: TextStyle(color: _textSlateMuted.withValues(alpha: 0.5), fontSize: 15),
                         contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
                         fillColor: Colors.white,
                         filled: true,

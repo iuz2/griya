@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_database/firebase_database.dart';
@@ -135,10 +134,10 @@ class _PengaturanAkunPageState extends State<PengaturanAkunPage> {
                     icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 20, color: Color(0xFF0F172A)),
                     onPressed: () => Navigator.pop(context),
                 ),
-                title: Column(
+                title: const Column(
                     crossAxisAlignment: CrossAxisAlignment.center,
                     mainAxisAlignment: MainAxisAlignment.center,
-                    children: const [
+                    children: [
                         Text(
                             "Pengaturan Akun",
                             style: TextStyle(

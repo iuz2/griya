@@ -294,11 +294,11 @@ class _PengaturanPenyewaPageState extends State<PengaturanPenyewaPage> {
                                         const SizedBox(height: 10),
                                         Text('WhatsApp: ${penyewa['phone']}', style: TextStyle(fontSize: 14, color: _textSlateMuted, fontWeight: FontWeight.w400)),
                                         const SizedBox(height: 4),
-                                        Text('Tanggal Masuk: ${penyewa['join_date']}', style: TextStyle(fontSize: 13, color: _textSlateMuted.withOpacity(0.8), fontWeight: FontWeight.w400)),
+                                        Text('Tanggal Masuk: ${penyewa['join_date']}', style: TextStyle(fontSize: 13, color: _textSlateMuted.withValues(alpha: 0.8), fontWeight: FontWeight.w400)),
                                     ],
                                 ),
                             ),
-                            Icon(Icons.arrow_forward_ios_rounded, size: 12, color: _textSlateMuted.withOpacity(0.5)),
+                            Icon(Icons.arrow_forward_ios_rounded, size: 12, color: _textSlateMuted.withValues(alpha: 0.5)),
                         ],
                     ),
                 );
@@ -389,7 +389,7 @@ class _PengaturanPenyewaPageState extends State<PengaturanPenyewaPage> {
                 style: TextStyle(fontSize: 15, color: _textSlatePrimary, fontWeight: FontWeight.w400),
                 decoration: InputDecoration(
                     hintText: hint,
-                    hintStyle: TextStyle(color: _textSlateMuted.withOpacity(0.5), fontSize: 14),
+                    hintStyle: TextStyle(color: _textSlateMuted.withValues(alpha: 0.5), fontSize: 14),
                     prefixIcon: Icon(icon, color: _textSlateMuted, size: 20),
                     border: InputBorder.none,
                     contentPadding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 16.0),
@@ -408,8 +408,8 @@ class _PengaturanPenyewaPageState extends State<PengaturanPenyewaPage> {
                 border: Border.all(color: _borderSlateLight, width: 1.2),
             ),
             child: DropdownButtonFormField<String>(
-                value: _selectedRoomId,
-                hint: Text("Pilih alokasi unit kamar kosong...", style: TextStyle(color: _textSlateMuted.withOpacity(0.5), fontSize: 14)),
+                initialValue: _selectedRoomId,
+                hint: Text("Pilih alokasi unit kamar kosong...", style: TextStyle(color: _textSlateMuted.withValues(alpha: 0.5), fontSize: 14)),
                 icon: Icon(Icons.keyboard_arrow_down_rounded, color: _textSlateMuted),
                 decoration: const InputDecoration(
                     prefixIcon: Icon(Icons.meeting_room_outlined, color: Color(0xFF64748B), size: 20),

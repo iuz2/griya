@@ -167,7 +167,7 @@ class _LoginPageState extends State<LoginPage> {
                         if (!mounted) return;
                         ScaffoldMessenger.of(context).showSnackBar(
                           SnackBar(
-                            content: Text('Tautan reset sudah dikirim ke ' + email + '.'),
+                            content: Text('Tautan reset sudah dikirim ke $email.'),
                             backgroundColor: _accent,
                             behavior: SnackBarBehavior.floating,
                           ),

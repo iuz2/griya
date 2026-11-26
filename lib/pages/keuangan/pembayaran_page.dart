@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_database/firebase_database.dart';
@@ -849,7 +848,7 @@ void _showDetailBottomSheet(Map<String, dynamic> data) {
                         },
                         decoration: InputDecoration(
                             hintText: 'Cari penyewa atau unit...',
-                            hintStyle: TextStyle(color: _textSlateMuted.withOpacity(0.5), fontSize: 14),
+                            hintStyle: TextStyle(color: _textSlateMuted.withValues(alpha: 0.5), fontSize: 14),
                             prefixIcon: Icon(Icons.search_rounded, color: _textSlateMuted, size: 20),
                             suffixIcon: IconButton(
                                 icon: Icon(Icons.close_rounded, color: _textSlateMuted, size: 18),
@@ -1105,7 +1104,7 @@ Widget _buildBottomSheetButton({
             child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                    Icon(Icons.payment_outlined, size: 44, color: _textSlateMuted.withOpacity(0.3)),
+                    Icon(Icons.payment_outlined, size: 44, color: _textSlateMuted.withValues(alpha: 0.3)),
                     const SizedBox(height: 12),
                     Text('Tidak ada riwayat transaksi', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w400, color: _textSlatePrimary)),
                     const SizedBox(height: 4),
