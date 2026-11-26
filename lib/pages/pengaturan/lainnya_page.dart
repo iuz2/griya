@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_database/firebase_database.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'pengaturan_akun_page.dart';
 
 class LainnyaPage extends StatefulWidget {
-    const LainnyaPage({Key? key}) : super(key: key);
+    const LainnyaPage({super.key});
 
     @override
     State<LainnyaPage> createState() => _LainnyaPageState();
@@ -18,19 +20,132 @@ class _LainnyaPageState extends State<LainnyaPage> {
     bool _notiPembayaran = true;
     bool _notiSistem = false;
 
+        // Cadangan bila config di Firebase belum diisi / internet mati
+        String _waSupport = '6281234567890';
+        String _emailSupport = 'support@griya.biz.id';
+
     // Kunci Konstanta Warna V4 Modern Teal
     final Color _tealPrimary = const Color(0xFF0F766E);
     final Color _textSlatePrimary = const Color(0xFF0F172A);
     final Color _textSlateMuted = const Color(0xFF64748B);
     final Color _borderSlateLight = const Color(0xFFCFD8DC);
-Future<void> _handleSync() async {
+
+    @override
+    void initState() {
+        super.initState();
+        _loadLastSync();
+                _loadSupportConfig();
+                        _loadNotifPrefs();
+    }
+
+    Future<void> _loadNotifPrefs() async {
+            try {
+                final sp = await SharedPreferences.getInstance();
+                if (!mounted) return;
+                setState(() {
+                    _notiTagihan = sp.getBool('noti_tagihan') ?? _notiTagihan;
+                    _notiPembayaran = sp.getBool('noti_pembayaran') ?? _notiPembayaran;
+                    _notiSistem = sp.getBool('noti_sistem') ?? _notiSistem;
+                });
+            } catch (e) {
+                debugPrint('muat preferensi notifikasi gagal: $e');
+            }
+        }
+
+        Future<void> _simpanNotif(String key, bool val) async {
+            try {
+                final sp = await SharedPreferences.getInstance();
+                await sp.setBool(key, val);
+            } catch (e) {
+                debugPrint('simpan preferensi notifikasi gagal: $e');
+            }
+        }
+
+        Future<void> _loadSupportConfig() async {
+            try {
+                final snap = await FirebaseDatabase.instance
+                    .ref('app_config/support')
+                    .get();
+                final raw = snap.value;
+                if (raw is! Map) return;
+                final wa = (raw['whatsapp'] ?? '').toString().trim();
+                final email = (raw['email'] ?? '').toString().trim();
+                if (!mounted) return;
+                setState(() {
+                    if (wa.isNotEmpty) _waSupport = wa;
+                    if (email.isNotEmpty) _emailSupport = email;
+                });
+            } catch (e) {
+                debugPrint('muat config support gagal: $e');
+            }
+        }
+
+        Future<void> _bukaWaSupport() async {
+                final nomor = _waSupport.replaceAll(RegExp(r'[^0-9]'), '');
+                final langsung = Uri.parse('whatsapp://send?phone=$nomor');
+                final cadangan = Uri.parse('https://wa.me/$nomor');
+
+                // Lapis 1: langsung ke aplikasi WhatsApp
+                try {
+                    final ok = await launchUrl(langsung, mode: LaunchMode.externalApplication);
+                    if (ok) return;
+                } catch (e) {
+                    debugPrint('skema whatsapp gagal: $e');
+                }
+
+                // Lapis 2: lewat link wa.me (kalau aplikasi tidak terpasang / di web)
+                try {
+                    final ok = await launchUrl(cadangan, mode: LaunchMode.externalApplication);
+                    if (ok) return;
+                } catch (e) {
+                    debugPrint('buka wa.me gagal: $e');
+                }
+
+                if (!mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('WhatsApp tidak bisa dibuka di perangkat ini.')),
+                );
+            }
+
+        Future<void> _bukaEmailSupport() async {
+            final uri = Uri.parse('mailto:$_emailSupport?subject=${Uri.encodeComponent("Bantuan Griya")}');
+            try {
+                final ok = await launchUrl(uri);
+                if (!ok) throw Exception('launchUrl false');
+            } catch (e) {
+                debugPrint('buka email gagal: $e');
+                if (!mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Aplikasi email tidak ditemukan.')),
+                );
+            }
+        }
+
+        Future<void> _loadLastSync() async {
+        final prefs = await SharedPreferences.getInstance();
+        final saved = prefs.getString('last_sync_at');
+        if (saved == null) return;
+        final parsed = DateTime.tryParse(saved);
+        if (parsed == null) return;
+        if (!mounted) return;
+        setState(() => _lastSyncAt = parsed);
+    }
+
+    Future<void> _saveLastSync(DateTime waktu) async {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString('last_sync_at', waktu.toIso8601String());
+    }
+
+    Future<void> _handleSync() async {
     setState(() => _isSyncing = true);
     await Future.delayed(const Duration(seconds: 2));
     if (!mounted) return;
+    final waktuSekarang = DateTime.now();
     setState(() {
         _isSyncing = false;
-        _lastSyncAt = DateTime.now();
+        _lastSyncAt = waktuSekarang;
     });
+    await _saveLastSync(waktuSekarang);
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -140,30 +255,33 @@ Future<void> _handleSync() async {
                                         SwitchListTile.adaptive(
                                             title: const Text('Notifikasi Tagihan', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w400)),
                                             subtitle: const Text('Pengingat otomatis jatuh tempo kos', style: TextStyle(fontSize: 13, color: Color(0xFF64748B))),
-                                            activeColor: _tealPrimary,
-                                            value: _notiTagihan,
+                                            activeThumbColor: _tealPrimary,
+                                                                                        value: _notiTagihan,
                                             onChanged: (val) {
                                                 setState(() => _notiTagihan = val);
+                                                                                                _simpanNotif('noti_tagihan', val);
                                                 setModalState(() {});
                                             },
                                         ),
                                         SwitchListTile.adaptive(
                                             title: const Text('Notifikasi Pembayaran', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w400)),
                                             subtitle: const Text('Laporan kiriman struk masuk', style: TextStyle(fontSize: 13, color: Color(0xFF64748B))),
-                                            activeColor: _tealPrimary,
-                                            value: _notiPembayaran,
+                                            activeThumbColor: _tealPrimary,
+                                                                                        value: _notiPembayaran,
                                             onChanged: (val) {
                                                 setState(() => _notiPembayaran = val);
+                                                                                                _simpanNotif('noti_pembayaran', val);
                                                 setModalState(() {});
                                             },
                                         ),
                                         SwitchListTile.adaptive(
                                             title: const Text('Notifikasi Sistem', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w400)),
                                             subtitle: const Text('Pemberitahuan pemeliharaan server', style: TextStyle(fontSize: 13, color: Color(0xFF64748B))),
-                                            activeColor: _tealPrimary,
-                                            value: _notiSistem,
+                                            activeThumbColor: _tealPrimary,
+                                                                                        value: _notiSistem,
                                             onChanged: (val) {
                                                 setState(() => _notiSistem = val);
+                                                                                                _simpanNotif('noti_sistem', val);
                                                 setModalState(() {});
                                             },
                                         ),
@@ -248,14 +366,20 @@ Future<void> _handleSync() async {
                                 ListTile(
                                     leading: const Icon(Icons.chat_bubble_outline_rounded, color: Color(0xFF25D366)),
                                     title: const Text('WhatsApp Support', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w400)),
-                                    subtitle: const Text('Respon cepat keluhan teknis operasional kos', style: TextStyle(fontSize: 13, color: Color(0xFF64748B))),
-                                    onTap: () => Navigator.pop(context),
+                                                                        subtitle: const Text('Respon cepat keluhan teknis operasional kos', style: TextStyle(fontSize: 13, color: Color(0xFF64748B))),
+                                                                        onTap: () {
+                                                                            Navigator.pop(context);
+                                                                            _bukaWaSupport();
+                                                                        },
                                 ),
                                 ListTile(
                                     leading: Icon(Icons.email_outlined, color: _tealPrimary),
                                     title: const Text('Email Support', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w400)),
-                                    subtitle: const Text('Kirim dokumen kerjasama formal mitra griya', style: TextStyle(fontSize: 13, color: Color(0xFF64748B))),
-                                    onTap: () => Navigator.pop(context),
+                                                                        subtitle: const Text('Kirim dokumen kerjasama formal mitra griya', style: TextStyle(fontSize: 13, color: Color(0xFF64748B))),
+                                                                        onTap: () {
+                                                                            Navigator.pop(context);
+                                                                            _bukaEmailSupport();
+                                                                        },
                                 ),
                             ],
                         ),
@@ -266,49 +390,85 @@ Future<void> _handleSync() async {
     }
 
     void _showLaporBugDialog() async {
-        final TextEditingController bugController = TextEditingController();
-        try {
-            await showDialog(
-                context: context,
-                builder: (dialogContext) => AlertDialog(
-                    backgroundColor: Colors.white,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-                    title: Text('Laporkan Bug / Kendala', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w400, color: _textSlatePrimary)),
-                    content: TextField(
-                        controller: bugController,
-                        maxLines: 4,
-                        style: TextStyle(fontSize: 15, color: _textSlatePrimary, fontWeight: FontWeight.w400),
-                        decoration: InputDecoration(
-                            hintText: 'Jelaskan kendala atau error yang Anda temukan...',
-                            hintStyle: TextStyle(fontSize: 14, color: _textSlateMuted.withOpacity(0.6)),
-                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: _borderSlateLight, width: 1.2)),
-                            focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: _tealPrimary, width: 1.5)),
-                            contentPadding: const EdgeInsets.all(14),
+            final TextEditingController bugController = TextEditingController();
+            try {
+                await showDialog(
+                    context: context,
+                    builder: (dialogContext) => AlertDialog(
+                        backgroundColor: Colors.white,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+                        title: Text('Laporkan Bug / Kendala', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w400, color: _textSlatePrimary)),
+                        content: TextField(
+                            controller: bugController,
+                            maxLines: 4,
+                            style: TextStyle(fontSize: 15, color: _textSlatePrimary, fontWeight: FontWeight.w400),
+                            decoration: InputDecoration(
+                                hintText: 'Jelaskan kendala atau error yang Anda temukan...',
+                                hintStyle: TextStyle(fontSize: 14, color: _textSlateMuted.withValues(alpha: 0.6)),
+                                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: _borderSlateLight, width: 1.2)),
+                                focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: _tealPrimary, width: 1.5)),
+                                contentPadding: const EdgeInsets.all(14),
+                            ),
                         ),
-                    ),
-                    actions: [
-                        TextButton(
-                            onPressed: () => Navigator.pop(dialogContext),
-                            child: Text('Batal', style: TextStyle(color: _textSlateMuted, fontWeight: FontWeight.bold, fontSize: 14)),
-                        ),
-                        ElevatedButton(
-                            onPressed: () {
-                                final messenger = ScaffoldMessenger.of(dialogContext);
-                                Navigator.pop(dialogContext);
-                                messenger.showSnackBar(
-                                    SnackBar(content: const Text('🚀 Laporan bug dikirim.'), backgroundColor: _tealPrimary),
-                                );
-                            },
-                        style: ElevatedButton.styleFrom(backgroundColor: _tealPrimary, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)), elevation: 0),
-                        child: const Text('Kirim', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14)),
-                        ),
+                        actions: [
+                            TextButton(
+                                onPressed: () => Navigator.pop(dialogContext),
+                                child: Text('Batal', style: TextStyle(color: _textSlateMuted, fontWeight: FontWeight.bold, fontSize: 14)),
+                            ),
+                            ElevatedButton(
+                                onPressed: () async {
+                                    final isi = bugController.text.trim();
+                                    if (isi.isEmpty) {
+                                        ScaffoldMessenger.of(dialogContext).showSnackBar(
+                                            const SnackBar(content: Text('Tulis dulu kendalanya.')),
+                                        );
+                                        return;
+                                    }
+                                    Navigator.pop(dialogContext);
+                                    await _kirimLaporanBug(isi);
+                                },
+                                style: ElevatedButton.styleFrom(backgroundColor: _tealPrimary, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)), elevation: 0),
+                                child: const Text('Kirim', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14)),
+                            ),
                         ],
-                        ),
-                        );
-                        } finally {
-                        bugController.dispose();
-                        }
-                        }
+                    ),
+                );
+            } finally {
+                bugController.dispose();
+            }
+        }
+
+        Future<void> _kirimLaporanBug(String isi) async {
+            final user = FirebaseAuth.instance.currentUser;
+            final messenger = ScaffoldMessenger.of(context);
+            if (user == null) {
+                messenger.showSnackBar(
+                    const SnackBar(content: Text('Sesi habis, silakan masuk ulang.')),
+                );
+                return;
+            }
+            try {
+                await FirebaseDatabase.instance
+                    .ref('users_data/${user.uid}/bug_reports')
+                    .push()
+                    .set({
+                        'pesan': isi,
+                        'email': user.email ?? '',
+                        'status': 'baru',
+                        'timestamp': ServerValue.timestamp,
+                    });
+                if (!mounted) return;
+                messenger.showSnackBar(
+                    SnackBar(content: const Text('Laporan terkirim. Terima kasih!'), backgroundColor: _tealPrimary),
+                );
+            } catch (e) {
+                debugPrint('kirim laporan bug gagal: $e');
+                if (!mounted) return;
+                messenger.showSnackBar(
+                    const SnackBar(content: Text('Gagal mengirim laporan. Periksa koneksi lalu coba lagi.')),
+                );
+            }
+        }
 
     void _showKeamananBottomSheet() {
         showModalBottomSheet(
@@ -355,13 +515,62 @@ Future<void> _handleSync() async {
                     ),
                 ),
                 TextButton(
-                    onPressed: () {},
+                    onPressed: () => _onUbahKeamanan(label),
                     style: TextButton.styleFrom(minimumSize: Size.zero, padding: EdgeInsets.zero),
                     child: Text('Ubah', style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: _tealPrimary)),
                 ),
-            ],
-        );
-    }
+                ],
+                );
+                }
+
+                void _onUbahKeamanan(String label) {
+                final email = FirebaseAuth.instance.currentUser?.email;
+                if (label.toLowerCase().contains('sandi')) {
+                _kirimResetSandi(email);
+                } else {
+                _showEmailInfo(email);
+                }
+                }
+
+                Future<void> _kirimResetSandi(String? email) async {
+                if (email == null || email.isEmpty) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('Email akun tidak ditemukan.')),
+                );
+                return;
+                }
+                try {
+                await FirebaseAuth.instance.sendPasswordResetEmail(email: email);
+                if (!mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                    content: Text('Tautan ganti kata sandi dikirim ke $email'),
+                    backgroundColor: _tealPrimary,
+                ),
+                );
+                } catch (e) {
+                if (!mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(content: Text('Gagal mengirim tautan: $e')),
+                );
+                }
+                }
+
+                void _showEmailInfo(String? email) {
+                showDialog(
+                context: context,
+                builder: (context) => AlertDialog(
+                title: const Text('Email Akun'),
+                content: Text('Email pemilik yang terikat ke akun ini:\n\n${email ?? "-"}\n\nUntuk mengganti email, perlu verifikasi dari email lama.'),
+                actions: [
+                    TextButton(
+                        onPressed: () => Navigator.pop(context),
+                        child: const Text('Mengerti'),
+                    ),
+                ],
+                ),
+                );
+                }
 
     @override
     Widget build(BuildContext context) {
@@ -487,7 +696,12 @@ Widget _buildPropertyHeaderInfo({
                 ),
             ),
                 TextButton(
-                    onPressed: () {},
+                    onPressed: () {
+                        Navigator.push(
+                            context,
+                            MaterialPageRoute(builder: (_) => const PengaturanAkunPage()),
+                        );
+                    },
                     style: TextButton.styleFrom(
                         backgroundColor: const Color(0xFFF1F5F9), 
                         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
@@ -606,7 +820,7 @@ Widget _buildSyncStatusRow() {
             dense: true,
             contentPadding: const EdgeInsets.symmetric(horizontal: 16),
             title: Text(label, style: TextStyle(fontSize: 14, color: _textSlatePrimary, fontWeight: FontWeight.w400)),
-            trailing: Icon(Icons.arrow_forward_ios_rounded, size: 11, color: _textSlateMuted.withOpacity(0.5)),
+            trailing: Icon(Icons.arrow_forward_ios_rounded, size: 11, color: _textSlateMuted.withValues(alpha: 0.5)),
         );
     }
 
