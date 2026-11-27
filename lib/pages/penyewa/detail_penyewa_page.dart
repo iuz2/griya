@@ -42,6 +42,7 @@ class _DetailPenyewaPageState extends State<DetailPenyewaPage> {
     final TextEditingController _waPj = TextEditingController();
     final TextEditingController _alamat = TextEditingController();
     final TextEditingController _catatan = TextEditingController();
+    final TextEditingController _deposit = TextEditingController();
 
     String? _selectedKamarId;
     String? _selectedKamarName;
@@ -71,6 +72,8 @@ class _DetailPenyewaPageState extends State<DetailPenyewaPage> {
         _waPj.text = p['whatsapp_pj'] ?? '';
         _alamat.text = p['alamat_asal'] ?? '';
         _catatan.text = p['catatan_internal'] ?? '';
+        final dep = p['deposit_amount'];
+        _deposit.text = dep == null ? '' : dep.toString();
         _selectedKamarId = p['room_id'];
         _selectedKamarName = p['kamar']?.toString().replaceAll('Kamar ', '');
         final h = p['hubungan_pj'];
@@ -88,6 +91,7 @@ class _DetailPenyewaPageState extends State<DetailPenyewaPage> {
         _waPj.dispose();
         _alamat.dispose();
         _catatan.dispose();
+        _deposit.dispose();
         super.dispose();
     }
 
@@ -231,6 +235,7 @@ class _DetailPenyewaPageState extends State<DetailPenyewaPage> {
                     'join_date': _tanggalMasuk.text.trim(),
                     'tenant_address': _alamat.text.trim().isEmpty ? '-' : _alamat.text.trim(),
                     'notes': _catatan.text.trim(),
+                    'deposit_amount': int.tryParse(_deposit.text.trim()) ?? 0,
                     'hubungan_pj': _selectedHubungan,
                     'foto_ktp_url': finalKtpUrl,
                 },
@@ -325,6 +330,8 @@ class _DetailPenyewaPageState extends State<DetailPenyewaPage> {
                                 children: [
                                     _infoRow('Kamar', 'Kamar $kamar'),
                                     _infoRow('Tanggal masuk', _tanggalMasuk.text.trim().isEmpty ? '-' : _tanggalMasuk.text.trim()),
+                                    if (_deposit.text.trim().isNotEmpty)
+                                        _infoRow('Deposit', 'Rp ${_deposit.text.trim()}'),
                                     if (_catatan.text.trim().isNotEmpty)
                                         _infoRow('Catatan', _catatan.text.trim()),
                                 ],
@@ -508,6 +515,140 @@ class _DetailPenyewaPageState extends State<DetailPenyewaPage> {
         );
     }
 
+    Future<void> _handleCheckout() async {
+        final tenantId = widget.penyewa?['tenant_id'];
+        final roomId = widget.penyewa?['room_id'];
+        if (tenantId == null || tenantId.toString().isEmpty) {
+            _snack('Data penyewa tidak valid', _error);
+            return;
+        }
+        final depCtrl = TextEditingController(text: _deposit.text.trim());
+        final potCtrl = TextEditingController(text: '0');
+        final noteCtrl = TextEditingController();
+        String fmt(int v) {
+            final s = v.toString();
+            final buf = StringBuffer();
+            for (int i = 0; i < s.length; i++) {
+                if (i > 0 && (s.length - i) % 3 == 0) buf.write('.');
+                buf.write(s[i]);
+            }
+            return buf.toString();
+        }
+        int sisa = (int.tryParse(depCtrl.text.trim()) ?? 0) - (int.tryParse(potCtrl.text.trim()) ?? 0);
+        final ok = await showDialog<bool>(
+            context: context,
+            builder: (ctx) => StatefulBuilder(
+                builder: (ctx, setSt) {
+                    void recalc() {
+                        final d = int.tryParse(depCtrl.text.trim()) ?? 0;
+                        final p = int.tryParse(potCtrl.text.trim()) ?? 0;
+                        setSt(() => sisa = d - p);
+                    }
+                    return AlertDialog(
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                        title: const Text('Check-out Penyewa'),
+                        content: SingleChildScrollView(
+                            child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                    Text('Penyewa akan dikeluarkan dan kamar menjadi kosong.', style: TextStyle(fontSize: 13, color: _textMuted)),
+                                    const SizedBox(height: 14),
+                                    TextField(
+                                        controller: depCtrl,
+                                        keyboardType: TextInputType.number,
+                                        inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                                        decoration: const InputDecoration(labelText: 'Deposit diterima (Rp)', border: OutlineInputBorder()),
+                                        onChanged: (_) => recalc(),
+                                    ),
+                                    const SizedBox(height: 10),
+                                    TextField(
+                                        controller: potCtrl,
+                                        keyboardType: TextInputType.number,
+                                        inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                                        decoration: const InputDecoration(labelText: 'Potongan (Rp)', border: OutlineInputBorder()),
+                                        onChanged: (_) => recalc(),
+                                    ),
+                                    const SizedBox(height: 10),
+                                    TextField(
+                                        controller: noteCtrl,
+                                        decoration: const InputDecoration(labelText: 'Catatan (opsional)', border: OutlineInputBorder()),
+                                    ),
+                                    const SizedBox(height: 14),
+                                    Container(
+                                        width: double.infinity,
+                                        padding: const EdgeInsets.all(12),
+                                        decoration: BoxDecoration(
+                                            color: const Color(0xFFF0FDFA),
+                                            borderRadius: BorderRadius.circular(10),
+                                            border: Border.all(color: _teal.withValues(alpha: 0.3)),
+                                        ),
+                                        child: Column(
+                                            crossAxisAlignment: CrossAxisAlignment.start,
+                                            children: [
+                                                Text('Deposit dikembalikan', style: TextStyle(fontSize: 12, color: _textMuted)),
+                                                const SizedBox(height: 4),
+                                                Text('Rp ${fmt(sisa < 0 ? 0 : sisa)}', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: _tealDeep)),
+                                            ],
+                                        ),
+                                    ),
+                                ],
+                            ),
+                        ),
+                        actions: [
+                            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Batal')),
+                            ElevatedButton(
+                                onPressed: () => Navigator.pop(ctx, true),
+                                style: ElevatedButton.styleFrom(backgroundColor: _error, foregroundColor: Colors.white),
+                                child: const Text('Check-out'),
+                            ),
+                        ],
+                    );
+                },
+            ),
+        );
+        final deposit = int.tryParse(depCtrl.text.trim()) ?? 0;
+        final potongan = int.tryParse(potCtrl.text.trim()) ?? 0;
+        final catatan = noteCtrl.text.trim();
+        depCtrl.dispose();
+        potCtrl.dispose();
+        noteCtrl.dispose();
+        if (ok != true) return;
+        if (!mounted) return;
+        setState(() => _isSaving = true);
+        try {
+            final dbRef = FirebaseDatabase.instance.ref();
+            final updates = <String, dynamic>{
+                'users_data/$_uid/tenants/$tenantId/is_archived': true,
+                'users_data/$_uid/tenants/$tenantId/archived_at': ServerValue.timestamp,
+                'users_data/$_uid/tenants/$tenantId/checkout_date': DateTime.now().toIso8601String(),
+                'users_data/$_uid/tenants/$tenantId/deposit_amount': deposit,
+                'users_data/$_uid/tenants/$tenantId/deposit_deduction': potongan,
+                'users_data/$_uid/tenants/$tenantId/deposit_returned': deposit - potongan,
+                'users_data/$_uid/tenants/$tenantId/checkout_notes': catatan,
+            };
+            if (roomId != null && roomId.toString().isNotEmpty) {
+                updates['users_data/$_uid/rooms/$roomId/availability_status'] = 'empty';
+                updates['users_data/$_uid/rooms/$roomId/active_tenant_id'] = null;
+                updates['users_data/$_uid/rooms/$roomId/tenant_name'] = null;
+                updates['users_data/$_uid/rooms/$roomId/tenant_phone'] = null;
+                updates['users_data/$_uid/rooms/$roomId/tenant_address'] = null;
+                updates['users_data/$_uid/rooms/$roomId/start_date'] = null;
+                updates['users_data/$_uid/rooms/$roomId/notes'] = null;
+                updates['users_data/$_uid/rooms/$roomId/foto_ktp_url'] = null;
+            }
+            await dbRef.update(updates);
+            if (!mounted) return;
+            _snack('Penyewa berhasil check-out', _teal);
+            Navigator.pop(context);
+        } catch (_) {
+            if (!mounted) return;
+            _snack('Gagal check-out', _error);
+        } finally {
+            if (mounted) setState(() => _isSaving = false);
+        }
+    }
+
     Widget _buildViewFooter() {
         return Container(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
@@ -515,23 +656,38 @@ class _DetailPenyewaPageState extends State<DetailPenyewaPage> {
                 color: Colors.white,
                 border: Border(top: BorderSide(color: _border)),
             ),
-            child: SizedBox(
-                width: double.infinity,
-                child: ElevatedButton(
-                    onPressed: _enterEditMode,
-                    style: ElevatedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                        backgroundColor: _teal,
-                        foregroundColor: Colors.white,
-                        elevation: 0,
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+            child: Row(
+                children: [
+                    Expanded(
+                        child: OutlinedButton(
+                            onPressed: _isSaving ? null : _enterEditMode,
+                            style: OutlinedButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(vertical: 14),
+                                foregroundColor: _teal,
+                                side: BorderSide(color: _teal),
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                            ),
+                            child: const Text('Edit Data', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                        ),
                     ),
-                    child: const Text('Edit Data', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
-                ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                        child: ElevatedButton(
+                            onPressed: _isSaving ? null : _handleCheckout,
+                            style: ElevatedButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(vertical: 14),
+                                backgroundColor: _error,
+                                foregroundColor: Colors.white,
+                                elevation: 0,
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                            ),
+                            child: const Text('Check-out', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                        ),
+                    ),
+                ],
             ),
         );
     }
-
     // ============================================================
     // EDIT MODE
     // ============================================================
@@ -568,6 +724,10 @@ class _DetailPenyewaPageState extends State<DetailPenyewaPage> {
                                             _fieldTanggal(),
                                             _gap(),
                                             _field(_catatan, 'Catatan internal', 'Opsional'),
+                                            _gap(),
+                                            _field(_deposit, 'Deposit / jaminan', 'Contoh: 500000',
+                                                keyboard: TextInputType.number,
+                                                formatters: [FilteringTextInputFormatter.digitsOnly]),
                                         ]),
                                         _gap(),
                                         _card(title: 'Kontak Darurat', subtitle: 'Opsional', children: [
