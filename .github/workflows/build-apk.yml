@@ -32,14 +32,14 @@ jobs:
       - name: Install Dependencies
         run: flutter pub get
 
-      # 5. REVISI MUTLAK: Tambahkan flag bypass validasi versi agar server tidak mogok
-      - name: Build APK Debug
-        run: flutter build apk --debug --android-skip-build-dependency-validation
+      # 5. Build APK Release khusus ARM64 (64-bit)
+      - name: Build APK Release ARM64
+        run: flutter build apk --release --target-platform android-arm64 --android-skip-build-dependency-validation
 
       # 6. Unggah hasil APK ke server agar bisa diunduh langsung di HP
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: griya-debug-apk
-          path: build/app/outputs/flutter-apk/app-debug.apk
+          name: griya-arm64-release-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
