@@ -87,6 +87,7 @@ class _RegisterPageState extends State<RegisterPage> {
         Navigator.pop(context);
       }
     } catch (error) {
+      if (!mounted) return;
       _showSnackBar(_pesanError(error));
     } finally {
       if (mounted) setState(() => _isLoading = false);
