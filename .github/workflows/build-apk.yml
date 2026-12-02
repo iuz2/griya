@@ -27,6 +27,7 @@ jobs:
         uses: subosito/flutter-action@v2
         with:
           channel: "stable"
+          flutter-version: "3.44.1"
 
       # 4. Ambil semua dependensi pubspec.yaml
       - name: Install Dependencies
